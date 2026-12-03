@@ -116,6 +116,7 @@ public sealed class Renderer3D
         _gd.BlendState = BlendState.Opaque;
         Fx.LightingEnabled = true;
         Fx.FogEnabled = true;
+        Fx.FogColor = FogColor.ToVector3();
         Fx.World = Matrix.Identity;
     }
 
@@ -125,7 +126,8 @@ public sealed class Renderer3D
         _gd.DepthStencilState = DepthStencilState.DepthRead;
         _gd.BlendState = BlendState.Additive;
         Fx.LightingEnabled = false;
-        Fx.FogEnabled = false;
+        Fx.FogEnabled = true;
+        Fx.FogColor = Vector3.Zero; // additive glow fogs toward black = fades out with distance, so it never shows through fog
         Fx.World = Matrix.Identity;
     }
 

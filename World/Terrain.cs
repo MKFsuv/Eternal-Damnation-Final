@@ -1,51 +1,80 @@
 using System;
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Graphics;
 
 namespace Eternal_Damnation_Final;
 
 /// <summary>
-/// Pure height/colour functions for the wasteland. Gameplay queries these directly (no mesh lookups),
-/// which is what later lets the world be streamed endlessly in chunks.
+/// AI Wasteland terrain as pure functions of world position (thread-safe, seam-free across chunks, endless).
+/// Terraced plateaus: most terrace edges are cliffs (impassable walls), and in "ramp" regions the
+/// edges stretch into walkable slopes. Flat industrial pads (metal plates / tech grid) and molten slag pools
+/// in the lowest canyons add variety.
 /// </summary>
 public static class TerrainFn
 {
-    public const float WorldHalf = 200f, PlayBounds = 188f;
+    public const float LevelHeight = 4.5f;
+    public static readonly Vector2 GatePos = new(18f, -16f);
 
-    public static float Lava(float x, float z)
+    public static float Smooth(float e0, float e1, float x)
     {
-        float l = MathF.Sin(x * 0.031f + 2.4f) * MathF.Sin(z * 0.027f + 0.2f) + 0.35f * MathF.Sin((x + z) * 0.045f + 2f);
+        float t = MathHelper.Clamp((x - e0) / (e1 - e0), 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
+
+    static float Macro(float x, float z) =>
+          0.55f * MathF.Sin(x * 0.011f + 0.3f) * MathF.Cos(z * 0.013f + 1.1f)
+        + 0.30f * MathF.Sin((x * 0.7f + z) * 0.017f + 2.0f)
+        + 0.25f * MathF.Cos((x - z * 0.6f) * 0.023f)
+        + 0.12f * MathF.Sin(x * 0.041f + z * 0.037f)
+        + 0.16f * MathF.Sin(x * 0.063f + 1.7f) * MathF.Cos(z * 0.057f + 0.4f);
+
+    const float TerraceScale = 2.8f; // terraces per unit of Macro: higher = more cliffs (≈ one every 50 m)
+
+    // Spawn plaza: the terrace value at the origin, nudged onto the flat part of its level.
+    static readonly float OriginT = MathF.Floor((Macro(0, 0) + 1.3f) * TerraceScale) + 0.3f;
+
+    public static float RampMask(float x, float z) =>
+        Smooth(0.25f, 0.6f, 0.5f + 0.5f * MathF.Sin(x * 0.019f + 4.1f) * MathF.Sin(z * 0.023f + 0.6f));
+
+    public static float PadMask(float x, float z) =>
+        Smooth(0.42f, 0.58f, MathF.Sin(x * 0.031f + 0.5f) * MathF.Cos(z * 0.029f + 1.7f) + 0.25f * MathF.Sin(z * 0.07f + x * 0.02f));
+
+    public static bool TechPad(float x, float z) => MathF.Sin(x * 0.013f - z * 0.011f + 0.9f) > 0f;
+
+    static float SlagNoise(float x, float z) =>
+        MathF.Sin(x * 0.05f + 1f) * MathF.Sin(z * 0.043f + 2f) + 0.4f * MathF.Sin((x + z) * 0.09f);
+
+    /// <summary>Full terrain sample. slag: 0..1 molten pool weight. pad: 0..1 industrial pad weight.</summary>
+    public static void Sample(float x, float z, out float h, out float slag, out float pad)
+    {
         float r = MathF.Sqrt(x * x + z * z);
-        if (r < 24f) l -= (24f - r) * 0.08f; // keep the spawn area safe
-        return l;
+        float plaza = Smooth(26f, 40f, r); // 0 at spawn plaza → 1 outside
+        float t = MathHelper.Lerp(OriginT, (Macro(x, z) + 1.3f) * TerraceScale, plaza);
+        float level = MathF.Floor(t);
+        float f = t - level;
+        float w = MathHelper.Lerp(0.07f, 0.55f, RampMask(x, z));
+        float s = Smooth(1f - w, 1f, f);
+
+        pad = PadMask(x, z);
+        slag = level <= 1f ? Smooth(0.55f, 0.8f, SlagNoise(x, z)) * (1f - s) * plaza * (1f - pad) : 0f;
+
+        float detail = 0.35f * MathF.Sin(x * 0.13f + z * 0.07f)
+                     + 0.25f * MathF.Cos(z * 0.17f - x * 0.05f)
+                     + 0.15f * MathF.Sin(x * 0.31f) * MathF.Sin(z * 0.27f);
+        detail *= (1f - pad) * (1f - slag);
+
+        h = (level + s) * LevelHeight + detail - slag * 1.1f;
     }
 
     public static float Height(float x, float z)
     {
-        float h = 1.3f * MathF.Sin(x * 0.05f) * MathF.Cos(z * 0.06f)
-                + 0.6f * MathF.Sin(x * 0.13f + z * 0.07f)
-                + 0.4f * MathF.Cos(z * 0.17f - x * 0.05f)
-                + 2.2f * MathF.Sin(x * 0.017f + 1f) * MathF.Sin(z * 0.021f);
-        float r = MathF.Sqrt(x * x + z * z);
-        h *= MathHelper.SmoothStep(0.15f, 1f, MathHelper.Clamp((r - 6f) / 20f, 0f, 1f));
-        float l = Lava(x, z);
-        if (l > 0.82f) h -= MathF.Min((l - 0.82f) * 8f, 1.3f);
+        Sample(x, z, out float h, out _, out _);
         return h;
     }
 
-    public static Color ColorAt(float x, float z, float h)
+    public static bool IsSlag(float x, float z)
     {
-        float l = Lava(x, z);
-        if (l > 0.9f) return new Color(255, 96, 18);
-        float jitter = Hash(x, z) * 22f - 11f;
-        float p = MathF.Sin(x * 0.09f) * MathF.Cos(z * 0.11f) + 0.5f * MathF.Sin(x * 0.23f + z * 0.19f);
-        Vector3 c;
-        if (l > 0.78f) c = new Vector3(40, 22, 20);           // charred lava rim
-        else if (p > 0.6f) c = new Vector3(78, 82, 30);        // dead grass
-        else if (p < -0.7f) c = new Vector3(88, 82, 84);       // rock
-        else c = new Vector3(96, 60, 40);                      // ash dirt
-        c += new Vector3(jitter);
-        return new Color((int)c.X, (int)c.Y, (int)c.Z);
+        Sample(x, z, out _, out float slag, out _);
+        return slag > 0.5f;
     }
 
     static float Hash(float x, float z)
@@ -54,11 +83,48 @@ public static class TerrainFn
         return s - MathF.Floor(s);
     }
 
-    /// <summary>March a ray against the heightfield; returns hit distance or tMax.</summary>
+    public static Color ColorAt(float x, float z, float h, float normalY, float slag, float pad)
+    {
+        if (slag > 0.5f) return new Color(255, 100, 18);
+        int jit = (int)(Hash(x, z) * 20f) - 10;
+        Vector3 c;
+        if (slag > 0.08f) c = new Vector3(36, 24, 22); // charred rim
+        else if (normalY < 0.62f)
+        {
+            // Cliff faces: banded dark strata with rust streaks.
+            int band = (int)MathF.Floor(h / 1.5f) & 1;
+            c = band == 0 ? new Vector3(74, 56, 58) : new Vector3(54, 41, 45);
+            if (Hash(MathF.Floor(x), 3.1f) > 0.85f) c = new Vector3(110, 60, 38);
+        }
+        else if (pad > 0.5f)
+        {
+            int xi = (int)MathF.Round(x), zi = (int)MathF.Round(z);
+            bool seam = ((xi % 4) + 4) % 4 == 0 || ((zi % 4) + 4) % 4 == 0;
+            if (TechPad(x, z)) c = seam ? new Vector3(60, 22, 26) : new Vector3(30, 28, 36);
+            else
+            {
+                c = seam ? new Vector3(50, 50, 58) : new Vector3(92, 94, 104);
+                if (!seam && Hash(MathF.Floor(x / 4f), MathF.Floor(z / 4f)) > 0.8f) c = new Vector3(112, 70, 48); // rusted plate
+            }
+            jit /= 3;
+        }
+        else
+        {
+            float p = MathF.Sin(x * 0.09f) * MathF.Cos(z * 0.11f) + 0.5f * MathF.Sin(x * 0.23f + z * 0.19f);
+            if (p > 0.75f) c = new Vector3(112, 66, 42);      // rust dirt
+            else if (p > 0.2f) c = new Vector3(88, 72, 64);   // ash
+            else if (p > -0.6f) c = new Vector3(70, 58, 54);  // grey grit
+            else c = new Vector3(38, 32, 36);                 // scorched / oil-soaked
+        }
+        c += new Vector3(jit);
+        return new Color((int)c.X, (int)c.Y, (int)c.Z);
+    }
+
+    /// <summary>March a ray against the heightfield only; returns hit distance or tMax.</summary>
     public static float RayMarch(Vector3 o, Vector3 d, float tMin, float tMax)
     {
         float prev = tMin;
-        for (float t = tMin; t <= tMax; t += 0.8f)
+        for (float t = tMin; t <= tMax; t += 0.5f)
         {
             Vector3 p = o + d * t;
             if (p.Y < Height(p.X, p.Z))
@@ -76,47 +142,4 @@ public static class TerrainFn
         }
         return tMax;
     }
-}
-
-/// <summary>Static ground mesh (indexed, 16-bit indices, smooth normals).</summary>
-public sealed class Terrain
-{
-    const int N = 201;
-    const float Step = 2f;
-    readonly VertexBuffer _vb;
-    readonly IndexBuffer _ib;
-    readonly int _tris;
-
-    public Terrain(GraphicsDevice gd)
-    {
-        var v = new VertexPositionColorNormal[N * N];
-        float start = -TerrainFn.WorldHalf;
-        for (int i = 0; i < N; i++)
-        for (int j = 0; j < N; j++)
-        {
-            float x = start + j * Step, z = start + i * Step;
-            float h = TerrainFn.Height(x, z);
-            const float e = 0.5f;
-            float dx = TerrainFn.Height(x + e, z) - TerrainFn.Height(x - e, z);
-            float dz = TerrainFn.Height(x, z + e) - TerrainFn.Height(x, z - e);
-            var n = Vector3.Normalize(new Vector3(-dx, 2f * e, -dz));
-            v[i * N + j] = new VertexPositionColorNormal(new Vector3(x, h, z), TerrainFn.ColorAt(x, z, h), n);
-        }
-        var idx = new short[(N - 1) * (N - 1) * 6];
-        int k = 0;
-        for (int i = 0; i < N - 1; i++)
-        for (int j = 0; j < N - 1; j++)
-        {
-            int a = i * N + j, b = a + 1, c = a + N, d = c + 1;
-            idx[k++] = (short)a; idx[k++] = (short)c; idx[k++] = (short)b;
-            idx[k++] = (short)b; idx[k++] = (short)c; idx[k++] = (short)d;
-        }
-        _vb = new VertexBuffer(gd, VertexPositionColorNormal.Declaration, v.Length, BufferUsage.WriteOnly);
-        _vb.SetData(v);
-        _ib = new IndexBuffer(gd, IndexElementSize.SixteenBits, idx.Length, BufferUsage.WriteOnly);
-        _ib.SetData(idx);
-        _tris = idx.Length / 3;
-    }
-
-    public void Draw(Renderer3D r) => r.Draw(_vb, _ib, _tris);
 }
