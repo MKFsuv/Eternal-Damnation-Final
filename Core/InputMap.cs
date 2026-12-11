@@ -19,6 +19,8 @@ public sealed class InputMap
     public Vector2 Look;   // radians this frame: x = yaw right, y = pitch down
     public float Zoom;
     public bool Fire, Jump, Dash, Pause, Fullscreen, Debug, Restart, Quit, Click, MacQuit;
+    public int WeaponSelect = -1, WeaponCycle;          // 1–9 keys / wheel / d-pad left-right
+    public bool DevTime, DevHunter, DevGlitcher, DevTank; // F5 / F6 / F7 / F8 (only honoured with the F3 overlay on)
     public bool Captured { get; private set; }
     public bool GamepadActive { get; private set; }
 
@@ -61,6 +63,8 @@ public sealed class InputMap
             if (_g.IsButtonDown(Buttons.DPadUp)) Zoom -= 8f * dt;
             if (_g.IsButtonDown(Buttons.DPadDown)) Zoom += 8f * dt;
         }
+        if (_k.IsKeyDown(Keys.Z)) Zoom -= 8f * dt;
+        if (_k.IsKeyDown(Keys.X)) Zoom += 8f * dt;
         if (mv.LengthSquared() > 1f) mv.Normalize();
         Move = mv;
 
@@ -78,8 +82,18 @@ public sealed class InputMap
             _skipDelta = false;
             Mouse.SetPosition(cx, cy);
         }
+        // Weapon switching: number keys, mouse wheel, d-pad left/right.
+        WeaponSelect = -1;
+        for (int i = 0; i < 9; i++)
+            if (KP(Keys.D1 + i) || KP(Keys.NumPad1 + i)) WeaponSelect = i;
         int wheel = _m.ScrollWheelValue - _pm.ScrollWheelValue;
-        if (wheel != 0) Zoom -= wheel / 120f * 0.8f;
+        WeaponCycle = wheel < 0 ? 1 : wheel > 0 ? -1 : 0;
+        if (BP(Buttons.DPadRight)) WeaponCycle = 1;
+        if (BP(Buttons.DPadLeft)) WeaponCycle = -1;
+        DevTime = KP(Keys.F5);
+        DevHunter = KP(Keys.F6);
+        DevGlitcher = KP(Keys.F7);
+        DevTank = KP(Keys.F8);
 
         // --- actions ---
         bool cmd = _k.IsKeyDown(Keys.LeftWindows) || _k.IsKeyDown(Keys.RightWindows); // SDL maps Cmd here on macOS

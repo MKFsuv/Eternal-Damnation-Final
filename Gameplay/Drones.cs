@@ -65,8 +65,10 @@ public sealed class Drones
 
     /// <summary>Centre of the hit sphere.</summary>
     public static Vector3 Center(in Drone d) => d.Pos + new Vector3(0, Hover + BodyHeight, 0);
+    public bool IsAlive(int i) => D[i].Alive;
+    public Vector3 CenterOf(int i) => Center(D[i]);
 
-    public void Update(float dt, Player p, World world, FlowField flow, Feedback fx)
+    public void Update(float dt, Player p, World world, FlowField flow, Feedback fx, Vector3 shieldC, float shieldR)
     {
         Vector3 pp = p.Pos;
         _grid.Clear(pp.X, pp.Z);
@@ -143,6 +145,20 @@ public sealed class Drones
                 d.Pos.Z = pp.Z + qz / q * minD;
             }
 
+            // Shield bubble keeps them out.
+            if (shieldR > 0f)
+            {
+                float sx2 = d.Pos.X - shieldC.X, sz2 = d.Pos.Z - shieldC.Z;
+                float s2 = sx2 * sx2 + sz2 * sz2, sr = shieldR + Radius;
+                if (s2 < sr * sr && MathF.Abs(d.Pos.Y - shieldC.Y) < shieldR && s2 > 1e-6f)
+                {
+                    float s = MathF.Sqrt(s2);
+                    d.Pos.X = shieldC.X + sx2 / s * sr;
+                    d.Pos.Z = shieldC.Z + sz2 / s * sr;
+                    d.Vel.X = sx2 / s * 4f; d.Vel.Z = sz2 / s * 4f;
+                }
+            }
+
             // Vertical: stick to ground / fall off ledges.
             float g = world.GroundHeight(d.Pos.X, d.Pos.Z, d.Pos.Y);
             if (d.Pos.Y > g + 0.3f)
@@ -168,7 +184,7 @@ public sealed class Drones
                 }
             }
 
-            if (dist < ContactRange && MathF.Abs(pp.Y - d.Pos.Y) < 1.6f && d.AttackCd <= 0f && !p.Dead)
+            if (dist < ContactRange && shieldR <= 0f && MathF.Abs(pp.Y - d.Pos.Y) < 1.6f && d.AttackCd <= 0f && !p.Dead)
             {
                 d.AttackCd = 0.9f;
                 d.Vel.X -= nx * 5f; d.Vel.Z -= nz * 5f; // bounce off after the bite
@@ -213,7 +229,9 @@ public sealed class Drones
         if (!d.Alive) return false;
         d.Hp -= dmg;
         d.Flash = 0.07f;
-        d.Vel += push;
+        d.Vel.X += push.X;
+        d.Vel.Z += push.Z;
+        if (push.Y > 0f) { d.Vy = MathF.Max(d.Vy, push.Y); d.Pos.Y += 0.35f; } // launched (uppercuts, blasts)
         if (d.Hp > 0f) return false;
         Remove(i);
         return true;

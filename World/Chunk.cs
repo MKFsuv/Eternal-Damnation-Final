@@ -47,6 +47,7 @@ public sealed class ChunkData
     public Circle[] Circles;
     public float[] CellH;      // walk-surface height per 2 m cell (highest surface)
     public byte[] CellFlags;   // 1 = solid, 2 = slag
+    public Vector3[] Chokes;   // lane chokepoints (ramp feet, stair feet, under bridges, wall ends, terrain ramps)
     public float MinY, MaxY;
 }
 
@@ -61,6 +62,7 @@ public sealed class Chunk : IDisposable
     public readonly Circle[] Circles;
     public readonly float[] CellH;
     public readonly byte[] CellFlags;
+    public readonly Vector3[] Chokes;
     public readonly BoundingBox Bounds;
 
     readonly VertexBuffer _terrainVb, _litVb, _glowVb;
@@ -71,7 +73,7 @@ public sealed class Chunk : IDisposable
     public Chunk(GraphicsDevice gd, ChunkData d)
     {
         Cx = d.Cx; Cz = d.Cz;
-        Blocks = d.Blocks; Circles = d.Circles; CellH = d.CellH; CellFlags = d.CellFlags;
+        Blocks = d.Blocks; Circles = d.Circles; CellH = d.CellH; CellFlags = d.CellFlags; Chokes = d.Chokes ?? System.Array.Empty<Vector3>();
         Bounds = new BoundingBox(new Vector3(Cx * Size, d.MinY - 1f, Cz * Size), new Vector3((Cx + 1) * Size, d.MaxY + 12f, (Cz + 1) * Size));
 
         _terrainVb = new VertexBuffer(gd, VertexPositionColorNormal.Declaration, d.TerrainV.Length, BufferUsage.WriteOnly);

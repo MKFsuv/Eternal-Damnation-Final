@@ -13,6 +13,13 @@ public struct HudInfo
     public int Kills, Enemies, Particles, Verts, Chunks, Gc;
     public bool AimOnEnemy, Captured, Debug, Gamepad;
     public float Fps, UpdMs, DrawMs;
+    public int Equipped;
+    public float[] Cooldowns;
+    public float ShieldTime, Glitch;
+    public int Hunters, Glitchers, Tanks;
+    public int TankStage; // nearest Mech Tank: 0 = none near, 1..3 = armour stage + 1
+    public float TankFrac;
+    public bool Burning;
 }
 
 /// <summary>HUD laid out after the asset sheet: portrait + HP bar top-left, KILLS/TIME top-right, weapon slot bottom-left.</summary>
@@ -25,14 +32,14 @@ public sealed class Hud
 
     static readonly string[] Face =
     {
-        "..hhhh..",
-        ".hhhhhh.",
-        "rrrrrrrr",
-        "hsssssss",
-        ".swkswk.",
-        ".ssssss.",
-        "..smms..",
-        "...ss...",
+        "h......h",
+        "h.sSSs.h",
+        ".hsgSsh.",
+        ".ggggggs",
+        ".svvvvs.",
+        ".ssgsds.",
+        ".ssgsds.",
+        "..dddd..",
     };
 
     public Hud(Texture2D px, PixelFont font) { _px = px; _font = font; }
@@ -69,6 +76,21 @@ public sealed class Hud
                 Rect(sb, w - o - band, o + band, band, h - 2 * o - 2 * band, vc);
             }
         }
+        // Logic Glitcher zap: torn scanlines in magenta/cyan (no flashes to white, no jump-scare).
+        if (info.Glitch > 0f)
+        {
+            int frame = (int)(info.RunTime * 24f);
+            for (int i = 0; i < 9; i++)
+            {
+                uint hsh = (uint)(frame * 2654435761u + (uint)i * 40503u);
+                hsh ^= hsh >> 13;
+                int y = (int)(hsh % (uint)h);
+                int barH = 2 * s + (int)((hsh >> 8) % (uint)(10 * s));
+                int off = (int)((hsh >> 4) % (uint)(30 * s)) - 15 * s;
+                Color gc = (i & 1) == 0 ? new Color(230, 40, 255) : new Color(40, 220, 255);
+                Rect(sb, off, y, w, barH, gc * (0.22f * info.Glitch));
+            }
+        }
         if (info.State == GameState.Playing && info.Hp / info.MaxHp < 0.3f)
         {
             float pulse = 0.12f + 0.1f * MathF.Sin(info.RunTime * 8f);
@@ -84,8 +106,8 @@ public sealed class Hud
             {
                 Color col = Face[r][c] switch
                 {
-                    'h' => new Color(92, 52, 26), 'r' => Red, 's' => new Color(226, 160, 118),
-                    'w' => Color.White, 'k' => Color.Black, 'm' => new Color(120, 40, 30), _ => Color.Transparent
+                    'h' => new Color(150, 120, 90), 's' => Models.Steel, 'S' => Models.SteelHi, 'd' => Models.SteelDark,
+                    'g' => Models.Gold, 'v' => new Color(255, 140, 40), _ => Color.Transparent
                 };
                 if (col.A > 0) Rect(sb, ox + c * cell, oy + r * cell, cell, cell, col);
             }
@@ -109,6 +131,24 @@ public sealed class Hud
         Rect(sb, bx, dy, bw, 2 * s, new Color(40, 30, 6));
         Rect(sb, bx, dy, (int)(bw * info.DashReady), 2 * s, info.DashReady >= 1f ? Yellow : new Color(150, 120, 30));
 
+        // ---- Nearest Mech Tank: armour stages (top centre) ----
+        if (info.TankStage > 0 && info.State == GameState.Playing)
+        {
+            int stage = info.TankStage - 1;
+            int tw = 96 * s, tx = w / 2 - tw / 2, ty = m;
+            _font.DrawCentered(sb, "MECH TANK", w / 2, ty, s, new Color(200, 180, 230));
+            int sy = ty + 10 * s, tSeg = (tw - 2 * s) / 3;
+            for (int i = 0; i < 3; i++)
+            {
+                int sx = tx + i * (tSeg + s);
+                Rect(sb, sx, sy, tSeg, 5 * s, new Color(20, 10, 24, 220));
+                float fill = i < stage ? 0f : i > stage ? 1f : info.TankFrac;
+                Color c = i == 0 ? new Color(160, 150, 190) : i == 1 ? new Color(200, 120, 60) : new Color(255, 50, 90);
+                Rect(sb, sx + s / 2, sy + s / 2, (int)((tSeg - s) * fill), 4 * s, c);
+            }
+            _font.DrawCentered(sb, Tanks.StageNames[Math.Clamp(stage, 0, 2)], w / 2, sy + 7 * s, Math.Max(1, s - 1), Color.White);
+        }
+
         // ---- Kills / time ----
         int kw = PixelFont.Width(12, s) + 9 * s, kh = 24 * s, kx = w - m - kw;
         Box(sb, kx, m, kw, kh, s);
@@ -117,14 +157,28 @@ public sealed class Hud
         _font.Draw(sb, "TIME:", kx + 4 * s, m + 14 * s, s, Yellow);
         _font.DrawTime(sb, info.RunTime, kx + 4 * s + PixelFont.Width(7, s), m + 14 * s, s, Color.White);
 
-        // ---- Weapon slot ----
-        int ww = 40 * s, wh = 20 * s, wy = h - m - wh;
-        Box(sb, m, wy, ww, wh, s);
-        Rect(sb, m + 4 * s, wy + 5 * s, 18 * s, 3 * s, new Color(80, 80, 88));   // tiny rifle icon
-        Rect(sb, m + 4 * s, wy + 8 * s, 5 * s, 3 * s, new Color(122, 72, 30));
-        Rect(sb, m + 12 * s, wy + 8 * s, 2 * s, 4 * s, new Color(50, 50, 56));
-        Rect(sb, m + 22 * s, wy + 6 * s, 6 * s, s, new Color(50, 50, 56));
-        _font.Draw(sb, "RIFLE", m + 4 * s, wy + 13 * s, s, Color.White);
+        // ---- Weapon hotbar (9 slots: number, label, cooldown fill, equipped highlight) ----
+        int slot = 15 * s, gap = 2 * s, hy0 = h - m - slot;
+        for (int i = 0; i < Arsenal.Count; i++)
+        {
+            int x = m + i * (slot + gap);
+            bool eq = i == info.Equipped;
+            Rect(sb, x, hy0, slot, slot, eq ? new Color(60, 20, 10, 235) : Panel);
+            Color frame = eq ? Yellow : (Arsenal.IsSpellSlot(i) ? new Color(110, 40, 150) : (i == 0 ? Frame : new Color(120, 70, 30)));
+            Rect(sb, x, hy0, slot, s, frame); Rect(sb, x, hy0 + slot - s, slot, s, frame);
+            Rect(sb, x, hy0, s, slot, frame); Rect(sb, x + slot - s, hy0, s, slot, frame);
+            float cd = info.Cooldowns != null && Arsenal.Cooldown[i] > 0f ? info.Cooldowns[i] / Arsenal.Cooldown[i] : 0f;
+            if (cd > 0f) Rect(sb, x + s, hy0 + s, slot - 2 * s, (int)((slot - 2 * s) * cd), new Color(0, 0, 0, 170));
+            _font.DrawInt(sb, i + 1, 1, x + 2 * s, hy0 + 2 * s, Math.Max(1, s / 2), new Color(200, 200, 200));
+            _font.Draw(sb, Arsenal.Labels[i], x + slot / 2 - PixelFont.Width(2, s) / 2, hy0 + slot - 9 * s, s, eq ? Color.White : new Color(170, 170, 170));
+        }
+        _font.Draw(sb, Arsenal.Names[info.Equipped], m, hy0 - 10 * s, s * 2 > 4 ? s + 1 : s, Color.White);
+        if (info.ShieldTime > 0f)
+        {
+            int bw2 = 9 * (slot + gap) - gap;
+            Rect(sb, m, hy0 - 13 * s, bw2, 2 * s, new Color(60, 45, 10));
+            Rect(sb, m, hy0 - 13 * s, (int)(bw2 * info.ShieldTime / Arsenal.ShieldDuration), 2 * s, new Color(255, 200, 80));
+        }
 
         // ---- Crosshair ----
         if (info.State == GameState.Playing)
@@ -148,9 +202,9 @@ public sealed class Hud
             if (info.RunTime < 10f)
             {
                 _font.DrawCentered(sb, info.Gamepad
-                        ? "LS MOVE  RS AIM  RT SHOOT  A JUMP  B DASH  START PAUSE"
-                        : "WASD MOVE  MOUSE AIM  LMB SHOOT  SPACE JUMP  SHIFT DASH  WHEEL ZOOM  ESC PAUSE",
-                    w / 2, h - m - 20 * s - 12 * s, Math.Max(1, s - 1), new Color(255, 255, 255, 200));
+                        ? "LS MOVE  RS AIM  RT ATTACK  DPAD WEAPON  A JUMP  B DASH  START PAUSE"
+                        : "WASD MOVE  MOUSE AIM  LMB ATTACK  1-9 / WHEEL WEAPON  SPACE JUMP  SHIFT DASH  Z X ZOOM",
+                    w / 2, h / 2 + 40 * s, Math.Max(1, s - 1), new Color(255, 255, 255, 200));
             }
         }
         else if (info.State == GameState.Paused)
@@ -182,6 +236,10 @@ public sealed class Hud
             int x = m, y = m + pw + 6 * s, lh = 9 * s;
             Rect(sb, x - s, y - s, 70 * s, 7 * lh + s, new Color(0, 0, 0, 170));
             Line(sb, "CHUNKS", info.Chunks, x, y + 6 * lh, s, Color.White);
+            Rect(sb, x - s, y + 7 * lh, 70 * s, 3 * lh, new Color(0, 0, 0, 170));
+            Line(sb, "HUNTER", info.Hunters, x, y + 7 * lh, s, Color.White);
+            Line(sb, "GLITCH", info.Glitchers, x, y + 8 * lh, s, Color.White);
+            _font.Draw(sb, "F5 +5MIN F6 HK F7 GL F8 TANK", x, y + 9 * lh, Math.Max(1, s - 1), new Color(200, 200, 200));
             Line(sb, "FPS", (int)MathF.Round(info.Fps), x, y, s, info.Fps >= 59f ? Color.LightGreen : Color.OrangeRed);
             Line(sb, "UPD US", (int)(info.UpdMs * 1000), x, y + lh, s, Color.White);
             Line(sb, "DRW US", (int)(info.DrawMs * 1000), x, y + 2 * lh, s, Color.White);

@@ -321,6 +321,28 @@ public sealed class World
         return true;
     }
 
+    /// <summary>Fills `buffer` with lane chokepoints from loaded chunks within maxDist (XZ) of center. Returns the count.</summary>
+    public int CollectChokes(Vector3 center, float maxDist, Vector3[] buffer)
+    {
+        int n = 0;
+        int x0 = ChunkOf(center.X - maxDist), x1 = ChunkOf(center.X + maxDist);
+        int z0 = ChunkOf(center.Z - maxDist), z1 = ChunkOf(center.Z + maxDist);
+        float md2 = maxDist * maxDist;
+        for (int cz = z0; cz <= z1; cz++)
+        for (int cx = x0; cx <= x1; cx++)
+        {
+            var c = Get(cx, cz);
+            if (c == null) continue;
+            var ch = c.Chokes;
+            for (int i = 0; i < ch.Length && n < buffer.Length; i++)
+            {
+                float dx = ch[i].X - center.X, dz = ch[i].Z - center.Z;
+                if (dx * dx + dz * dz <= md2) buffer[n++] = ch[i];
+            }
+        }
+        return n;
+    }
+
     /// <summary>True if (x,z,y) is standing on molten slag (terrain level, not on a deck).</summary>
     public static bool OnSlag(Vector3 p) =>
         MathF.Abs(p.Y - TerrainFn.Height(p.X, p.Z)) < 0.25f && TerrainFn.IsSlag(p.X, p.Z);

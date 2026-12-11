@@ -98,6 +98,18 @@ public sealed class ChaseCamera
         Projection = Matrix.CreatePerspectiveFieldOfView(Fov, aspect, 0.1f, 600f);
     }
 
+    /// <summary>Dev model viewer: look at <paramref name="target"/> from a fixed orbit (no collision, no lag). Call after Update.</summary>
+    public void Inspect(World w, Vector3 target, float yaw, float dist, float height)
+    {
+        Vector3 off = new(MathF.Sin(yaw) * dist, height, MathF.Cos(yaw) * dist);
+        float len = off.Length();
+        float hit = w.Raycast(target, off / len, 0f, len + Margin);
+        if (hit < len + Margin) off *= MathF.Max(0.5f, hit - Margin) / len;
+        Position = target + off;
+        Forward = Vector3.Normalize(target - Position);
+        View = Matrix.CreateLookAt(Position, target, Vector3.Up);
+    }
+
     /// <summary>Distance from the camera to the follow point (shots start past it so they never hit the player).</summary>
     public float Boom => _boom;
 }

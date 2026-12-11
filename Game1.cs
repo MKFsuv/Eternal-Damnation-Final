@@ -9,6 +9,7 @@ namespace Eternal_Damnation_Final
     /// ETERNAL DAMNATION prototype.
     /// Step 1: soldier, chase camera, rifle, Swarm Drones, kill feel, HUD.
     /// Step 2: endless streamed AI Wasteland with full verticality, hazards, camera collision, flow-field pathing.
+    /// Step 3: Hunter-Killers, Logic Glitchers, 9-slot arsenal (rifle, 4 melee, 4 spells) with soft auto-aim.
     /// Cross-platform (DesktopGL): no Windows-only APIs, no custom shaders, no content files.
     /// </summary>
     public class Game1 : Game
@@ -25,7 +26,11 @@ namespace Eternal_Damnation_Final
         readonly ChaseCamera _cam = new();
         readonly Player _player = new();
         readonly Weapon _gun = new();
-        readonly Drones _drones = new();
+        readonly Horde _horde = new();
+        readonly Arsenal _arsenal = new();
+        readonly Projectiles _proj = new();
+        readonly FireZones _fires = new();
+        float _burnSfxTimer;
         readonly Spawner _spawner = new();
         readonly Random _rng = new(12345);
         Feedback _fx;
@@ -33,8 +38,7 @@ namespace Eternal_Damnation_Final
         Hud _hud;
 
         GameState _state;
-        float _runTime, _stateTime, _slagSfxTimer;
-        int _kills;
+        float _runTime, _stateTime, _slagSfxTimer, _time;
         bool _debug, _aimOnEnemy;
         int _windowedW = 1280, _windowedH = 720;
 
@@ -42,12 +46,19 @@ namespace Eternal_Damnation_Final
         double _updMs, _drawMs, _fpsTimer;
         int _frames, _fps;
 
-        // Dev harness: `dotnet run -- --bot [--shots <dir>] [--secs N]` autoplays with ~300 drones,
-        // saves screenshots, prints CPU frame timings + GC counts, then exits. Same on Windows and macOS.
+        // Dev harness: `dotnet run -- --bot [--shots <dir>] [--secs N]` autoplays (cycling all 9 weapons) against
+        // ~300 enemies, saves screenshots, prints CPU frame timings + GC counts, then exits. Same on Windows and macOS.
         readonly bool _bot;
         readonly string _shotDir;
         readonly float _botSecs = 20f;
-        float _botT, _nextShot = 0.5f;
+        float _botT, _nextShot = 0.24f;
+        readonly int _botWeapon = -1;   // --weapon N (1–9): hold one weapon instead of cycling
+        readonly bool _botStill;        // --still: stand still and spin (tests melee/spells vs a surrounding horde)
+        readonly int _botTanks = 2;     // --tanks N: Mech Tanks kept alive around the bot
+        readonly bool _botClean;        // --clean: no drones/hunters/glitchers, bot aims at the nearest tank (armour test)
+        readonly bool _viewer;          // --viewer: model viewer — no enemies, close orbit camera, weapons cycle
+        Vector3 _viewerHome;
+        int _botTankKills, _botLastStage = -1;
         int _shotN, _botFrames, _gcStart;
         double _botCpuSum, _botCpuMax, _lastUpd;
 
@@ -76,6 +87,11 @@ namespace Eternal_Damnation_Final
                 if (args[i] == "--bot") _bot = true;
                 else if (args[i] == "--shots" && i + 1 < args.Length) _shotDir = args[++i];
                 else if (args[i] == "--secs" && i + 1 < args.Length && float.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s)) _botSecs = s;
+                else if (args[i] == "--weapon" && i + 1 < args.Length && int.TryParse(args[++i], out var wpn)) _botWeapon = Math.Clamp(wpn - 1, 0, 8);
+                else if (args[i] == "--still") _botStill = true;
+                else if (args[i] == "--clean") _botClean = true;
+                else if (args[i] == "--viewer") { _viewer = true; _bot = true; }
+                else if (args[i] == "--tanks" && i + 1 < args.Length && int.TryParse(args[++i], out var nt)) _botTanks = Math.Clamp(nt, 0, Tanks.Max);
             }
         }
 
@@ -84,15 +100,63 @@ namespace Eternal_Damnation_Final
         void BotInput(float dt)
         {
             _botT += dt;
-            _in.Move = new Vector2(MathF.Sin(_botT * 0.45f) * 0.4f, 1f);
-            _in.Look = new Vector2(0.12f * dt, 0f); // long, gently curving run → crosses many chunks (streaming test)
+            _in.Move = _botStill ? Vector2.Zero : new Vector2(MathF.Sin(_botT * 0.45f) * 0.4f, 1f);
+            _in.Look = new Vector2((_botStill ? 1.2f : 0.12f) * dt, 0f);
             _in.Fire = true;
-            _in.Dash = ((int)(_botT * 10f) % 25) == 0;
-            _in.Jump = ((int)(_botT * 10f) % 12) == 0;
+            _in.Dash = !_botStill && ((int)(_botT * 10f) % 25) == 0;
+            _in.Jump = !_botStill && ((int)(_botT * 10f) % 12) == 0;
             _in.Pause = _in.Restart = _in.Quit = false;
+            _in.WeaponSelect = _botWeapon >= 0 ? _botWeapon : ((int)(_botT / 2.5f)) % Arsenal.Count; // cycle all 9 weapons
+            _in.WeaponCycle = 0;
             _player.Hp = Player.MaxHp; // god mode for measurement
-            for (int n = 0; n < 60 && _drones.Alive < 300; n++)
-                Spawner.TrySpawn(_drones, _flow, _player.Pos, _rng.NextSingle() * MathHelper.TwoPi, 3.14f, 14f, 60f, 1f, 7f, 6f, _rng);
+            if (_viewer)
+            {
+                // Stand still, pulse attacks, cycle weapons; a short run + jump each 10 s shows the cape swing.
+                float ph = _botT % 10f;
+                if (_botT < 0.5f) _viewerHome = _player.Pos;
+                else if (ph > 9.5f && _player.Grounded) { _player.Pos = _viewerHome; _player.Vel = Vector3.Zero; } // walk back home off-camera
+                _in.Move = ph > 6f && ph < 7.6f ? new Vector2(MathF.Sin(_botT), MathF.Cos(_botT)) : Vector2.Zero;
+                _in.Jump = ph > 8f && ph < 8.1f;
+                _in.Dash = false;
+                _in.Look = Vector2.Zero;
+                _in.Fire = (_botT % 1.25f) < 0.35f;
+                return;
+            }
+            if (_botClean)
+            {
+                // Aim the camera at the nearest tank and log armour-stage changes.
+                int best = -1; float bd = float.MaxValue;
+                for (int i = 0; i < Tanks.Max; i++)
+                {
+                    if (!_horde.Tanks.IsAlive(i)) continue;
+                    float d = Vector3.DistanceSquared(_horde.Tanks.T[i].Pos, _player.Pos);
+                    if (d < bd) { bd = d; best = i; }
+                }
+                _in.Look = Vector2.Zero;
+                _in.Fire = best >= 0;
+                if (best >= 0)
+                {
+                    Vector3 to = _horde.Tanks.CenterOf(best) - _cam.Position;
+                    _cam.Yaw = MathF.Atan2(to.X, to.Z);
+                    _cam.Pitch = MathHelper.Clamp(-MathF.Asin(to.Y / to.Length()), -0.3f, 1.1f);
+                    int st = _horde.Tanks.T[best].Stage;
+                    if (st != _botLastStage) { Console.WriteLine($"t={_botT:F1}s tank stage -> {Tanks.StageNames[st]}"); _botLastStage = st; }
+                }
+                if (_horde.Tanks.Alive < _botTanks)
+                {
+                    if (_horde.Kills > _botTankKills) { Console.WriteLine($"t={_botT:F1}s TANK DESTROYED (kills={_horde.Kills})"); _botTankKills = _horde.Kills; _botLastStage = -1; }
+                    Spawner.TrySpawn(_horde, EnemyKind.Tank, _flow, _player.Pos, _rng.NextSingle() * MathHelper.TwoPi, 3.14f, 22f, 30f, 30f, _rng);
+                }
+                return;
+            }
+            for (int n = 0; n < 60 && _horde.Drones.Alive < 280; n++)
+                Spawner.TrySpawn(_horde, EnemyKind.Drone, _flow, _player.Pos, _rng.NextSingle() * MathHelper.TwoPi, 3.14f, 14f, 60f, 0f, _rng);
+            if (_horde.Hunters.Alive < 6)
+                Spawner.TrySpawn(_horde, EnemyKind.Hunter, _flow, _player.Pos, _rng.NextSingle() * MathHelper.TwoPi, 3.14f, 18f, 35f, 12f, _rng);
+            if (_horde.Glitchers.Alive < 5)
+                Spawner.TrySpawn(_horde, EnemyKind.Glitcher, _flow, _player.Pos, _rng.NextSingle() * MathHelper.TwoPi, 3.14f, 10f, 25f, 12f, _rng);
+            if (_horde.Tanks.Alive < _botTanks)
+                Spawner.TrySpawn(_horde, EnemyKind.Tank, _flow, _player.Pos, _rng.NextSingle() * MathHelper.TwoPi, 3.14f, 20f, 34f, 30f, _rng);
         }
 
         void BotAfterDraw()
@@ -108,22 +172,22 @@ namespace Eternal_Damnation_Final
 
             if (_shotDir != null && _botT >= _nextShot)
             {
-                _nextShot += 5f;
+                _nextShot += _viewer ? 1.25f : 2.5f; // one capture just after each weapon's first attack (viewer: two per weapon)
                 var pp = GraphicsDevice.PresentationParameters;
                 var data = new Color[pp.BackBufferWidth * pp.BackBufferHeight];
                 GraphicsDevice.GetBackBufferData(data);
                 using var tex = new Texture2D(GraphicsDevice, pp.BackBufferWidth, pp.BackBufferHeight);
                 tex.SetData(data);
                 System.IO.Directory.CreateDirectory(_shotDir);
-                using var fs = System.IO.File.Create(System.IO.Path.Combine(_shotDir, $"shot_{_shotN++}.png"));
+                using var fs = System.IO.File.Create(System.IO.Path.Combine(_shotDir, $"shot_{_shotN++}_{Arsenal.Labels[_arsenal.Equipped]}.png"));
                 tex.SaveAsPng(fs, pp.BackBufferWidth, pp.BackBufferHeight);
             }
 
             if (_botT >= _botSecs)
             {
                 Console.WriteLine($"BOT frames={_botFrames} avgCpuMs={_botCpuSum / Math.Max(1, _botFrames):F2} maxCpuMs={_botCpuMax:F2} " +
-                                  $"fps={_fps} drones={_drones.Alive} kills={_kills} gc0={GC.CollectionCount(0) - _gcStart} " +
-                                  $"gc1={GC.CollectionCount(1)} gc2={GC.CollectionCount(2)} chunks={_world.LoadedCount} visChunks={_world.VisibleCount} " +
+                                  $"fps={_fps} drones={_horde.Drones.Alive} hunters={_horde.Hunters.Alive} glitchers={_horde.Glitchers.Alive} tanks={_horde.Tanks.Alive} " +
+                                  $"kills={_horde.Kills} gc0={GC.CollectionCount(0) - _gcStart} chunks={_world.LoadedCount} " +
                                   $"visVerts={_world.VisibleVerts} player=({_player.Pos.X:F0},{_player.Pos.Y:F1},{_player.Pos.Z:F0}) " +
                                   $"os={System.Runtime.InteropServices.RuntimeInformation.OSDescription}");
                 Exit();
@@ -179,6 +243,8 @@ namespace Eternal_Damnation_Final
             _fx = new Feedback(_rng) { World = _world };
             _sfx = new Sfx();
             _hud = new Hud(_px, new PixelFont(_px));
+            _horde.Init(_world, _fx, _sfx);
+            _arsenal.Init(_player, _cam, _horde, _world, _proj, _fx, _sfx, _gun, _rng);
 
             Restart();
         }
@@ -189,14 +255,16 @@ namespace Eternal_Damnation_Final
             _player.Reset(_world);
             _cam.Reset(_player, _world);
             _gun.Reset();
-            _drones.Reset();
+            _horde.Reset();
+            _arsenal.Reset();
+            _proj.Reset();
+            _fires.Reset();
             _spawner.Reset();
             _fx.Reset(_player.Pos);
             _flow.Invalidate();
             _flow.Update(_world, _player.Pos);
             _runTime = 0f;
             _stateTime = 0f;
-            _kills = 0;
             _state = GameState.Playing;
             _in.SetCaptured(this, IsActive);
         }
@@ -215,11 +283,13 @@ namespace Eternal_Damnation_Final
             _in.Update(this, dt);
             if (_bot) BotInput(dt);
             _sfx.BeginFrame();
+            _sfx.SetListener(_cam.Position, _cam.Right);
             _stateTime += dt;
 
             if (_in.MacQuit) { Exit(); return; }
             if (_in.Fullscreen) ToggleFullscreen();
             if (_in.Debug) _debug = !_debug;
+            if (_debug && _state == GameState.Playing) DevKeys();
 
             _world.Update(_player.Pos);
             _flow.Update(_world, _player.Pos);
@@ -228,11 +298,12 @@ namespace Eternal_Damnation_Final
             switch (_state)
             {
                 case GameState.Playing:
-                    if (_in.Pause || (!IsActive && !_bot)) { SetState(GameState.Paused); break; }
+                    if (_in.Pause || (!IsActive && !_bot)) { SetState(GameState.Paused); _sfx.Engines(false, false, false); break; }
                     if (!_in.Captured && _in.Click) _in.SetCaptured(this, true);
                     _fx.UpdateRealtime(dt);
                     if (_fx.HitStop <= 0f) Simulate(dt);
                     _cam.Update(dt, _in, _player, _world, _fx.Trauma, aspect, _rng, false);
+                    if (_viewer) _cam.Inspect(_world, _player.Pos + new Vector3(0, 1.25f, 0), _botT * 0.5f, 3.6f, 0.35f);
                     break;
 
                 case GameState.Paused:
@@ -244,10 +315,13 @@ namespace Eternal_Damnation_Final
 
                 case GameState.Dead:
                     _fx.UpdateRealtime(dt);
+                    _sfx.Engines(false, false, false);
                     if (_fx.HitStop <= 0f)
                     {
                         _player.Update(dt, _in, _cam, _world, _sfx);
-                        _drones.Update(dt, _player, _world, _flow, _fx);
+                        _horde.Update(dt, _player, _flow, _proj, _fires, Vector3.Zero, 0f, _rng);
+                        _fires.Update(dt, _player, _horde, _fx, Vector3.Zero, 0f);
+                        _proj.Update(dt, _world, _player, _horde, _fx, _sfx, Vector3.Zero, 0f);
                         _fx.Update(dt, _cam.Focus);
                     }
                     _cam.Update(dt, _in, _player, _world, _fx.Trauma, aspect, _rng, true);
@@ -261,12 +335,28 @@ namespace Eternal_Damnation_Final
             _updMs = _updMs * 0.9 + _lastUpd * 0.1;
         }
 
+        /// <summary>Dev-only shortcuts (F3 overlay on): F5 = +5 minutes, F6 = spawn Hunter-Killer, F7 = spawn Glitcher.</summary>
+        void DevKeys()
+        {
+            float tm = _runTime / 60f;
+            if (_in.DevTime) _runTime += 300f;
+            float ahead = MathHelper.PiOver2 - _cam.Yaw; // ring angle in front of the camera
+            if (_in.DevHunter)
+                Spawner.TrySpawn(_horde, EnemyKind.Hunter, _flow, _player.Pos, ahead, 0.4f, 16f, 22f, tm, _rng);
+            if (_in.DevGlitcher)
+                Spawner.TrySpawn(_horde, EnemyKind.Glitcher, _flow, _player.Pos, _rng.NextSingle() * MathHelper.TwoPi, 3f, 8f, 12f, tm, _rng);
+            if (_in.DevTank)
+                Spawner.TrySpawn(_horde, EnemyKind.Tank, _flow, _player.Pos, ahead, 0.5f, 24f, 32f, MathF.Max(tm, 30f), _rng);
+        }
+
         void Simulate(float dt)
         {
             _runTime += dt;
+            _time += dt;
             _player.Update(dt, _in, _cam, _world, _sfx);
+            _horde.Tanks.PushOut(ref _player.Pos, Player.Radius); // tanks are solid
             _gun.Update(dt);
-            if (_in.Fire) TryShoot();
+            _arsenal.Update(dt, _in);
 
             if (_player.OnSlag)
             {
@@ -275,55 +365,25 @@ namespace Eternal_Damnation_Final
                 if (_slagSfxTimer <= 0f) { _slagSfxTimer = 0.35f; _sfx.Hurt(); _fx.AddShake(0.12f); }
             }
 
-            _drones.Update(dt, _player, _world, _flow, _fx);
+            Vector3 sc = _arsenal.ShieldCenter;
+            float sr = _arsenal.ShieldR;
+            _horde.Update(dt, _player, _flow, _proj, _fires, sc, sr, _rng);
+            _fires.Update(dt, _player, _horde, _fx, sc, sr);
+            if (_fires.PlayerBurning)
+            {
+                _fx.HurtFlash = MathF.Max(_fx.HurtFlash, 0.6f);
+                _burnSfxTimer -= dt;
+                if (_burnSfxTimer <= 0f) { _burnSfxTimer = 0.4f; _sfx.Hurt(); }
+            }
+            _proj.Update(dt, _world, _player, _horde, _fx, _sfx, sc, sr);
             if (_player.Hp <= 0f && !_player.Dead) Die();
 
-            _spawner.Update(dt, _runTime, _drones, _player, _flow, _rng);
+            if (!_botClean && !_viewer) _spawner.Update(dt, _runTime, _horde, _player, _flow, _rng);
             _fx.Update(dt, _cam.Focus);
 
             float tMin = _cam.Boom * 0.9f;
             float tWorld = _world.Raycast(_cam.Position, _cam.Forward, tMin, _gun.Range);
-            _aimOnEnemy = _drones.Raycast(_cam.Position, _cam.Forward, tMin, tWorld, out _) >= 0;
-        }
-
-        void TryShoot()
-        {
-            if (!_gun.Ready || _player.Dead) return;
-            Vector3 o = _cam.Position;
-            Vector3 up = Vector3.Cross(_cam.Right, _cam.Forward);
-            Vector3 dir = Vector3.Normalize(_cam.Forward
-                + _cam.Right * ((_rng.NextSingle() * 2f - 1f) * _gun.Spread)
-                + up * ((_rng.NextSingle() * 2f - 1f) * _gun.Spread));
-
-            float tMin = _cam.Boom * 0.9f;
-            float tWorld = _world.Raycast(o, dir, tMin, _gun.Range); // walls, decks and cliffs stop bullets
-            int hit = _drones.Raycast(o, dir, tMin, tWorld, out float t);
-            Vector3 end = o + dir * (hit >= 0 ? t : tWorld);
-
-            if (hit >= 0)
-            {
-                Vector3 pos = _drones.D[hit].Pos + new Vector3(0, Drones.Hover, 0);
-                _fx.Impact(end, true);
-                if (_drones.Hit(hit, _gun.Damage, new Vector3(dir.X, 0, dir.Z) * 3f)) OnKill(pos, dir);
-            }
-            else if (tWorld < _gun.Range)
-            {
-                _fx.Impact(end, false);
-            }
-
-            _gun.OnFired(_player.MuzzleWorld, end, dir, _rng);
-            _player.OnShot();
-            _sfx.Shot();
-            _fx.AddShake(0.05f);
-        }
-
-        void OnKill(Vector3 pos, Vector3 dir)
-        {
-            _kills++;
-            _fx.DroneDeath(pos, dir);
-            _fx.RequestHitStop(0.04f);
-            _fx.AddShake(0.22f);
-            _sfx.Kill(pos, _cam.Position, _cam.Right);
+            _aimOnEnemy = _horde.Raycast(_cam.Position, _cam.Forward, tMin, tWorld, out _, out _, out _);
         }
 
         void Die()
@@ -349,10 +409,13 @@ namespace Eternal_Damnation_Final
             _world.Cull(_cam.View * _cam.Projection, _cam.Position, Renderer3D.FogEnd + 8f);
             _r.SetLit();
             _world.DrawLit(_r);
-            _player.Draw(_r.Lit, _models);
-            _drones.Draw(_r.Lit, _r.Glow, _models, _cam.Position);
+            _player.Draw(_r.Lit, _r.Glow, _models, _time);
+            _horde.Draw(_r.Lit, _r.Glow, _models, _cam.Position, _time);
+            _fires.Draw(_r.Glow, _models, _time);
             _fx.Draw(_r.Lit, _r.Glow, _models);
             _gun.Draw(_r.Glow, _models);
+            _proj.Draw(_r.Glow, _models, _time);
+            _arsenal.Draw(_r.Glow, _models, _time);
             int verts = _r.Lit.Count + _r.Glow.Count + _world.VisibleVerts;
             _r.FlushLit();
 
@@ -369,8 +432,13 @@ namespace Eternal_Damnation_Final
                 StateTime = _stateTime,
                 HurtFlash = _fx.HurtFlash,
                 DashReady = MathHelper.Clamp(1f - _player.DashCd / Player.DashCooldown, 0f, 1f),
-                Kills = _kills,
-                Enemies = _drones.Alive,
+                Kills = _horde.Kills,
+                Enemies = _horde.Alive,
+                Hunters = _horde.Hunters.Alive,
+                Glitchers = _horde.Glitchers.Alive,
+                Tanks = _horde.Tanks.Alive,
+                TankStage = _horde.Tanks.Nearest(_player.Pos, 45f, out int tStage, out float tFrac) ? tStage + 1 : 0,
+                TankFrac = tFrac,
                 Particles = _fx.ActiveParticles,
                 Verts = verts,
                 Chunks = _world.VisibleCount,
@@ -382,6 +450,10 @@ namespace Eternal_Damnation_Final
                 Fps = _fps,
                 UpdMs = (float)_updMs,
                 DrawMs = (float)_drawMs,
+                Equipped = _arsenal.Equipped,
+                Cooldowns = _arsenal.Cd,
+                ShieldTime = _arsenal.ShieldTime,
+                Glitch = _fx.Glitch,
             };
             _sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp);
             _hud.Draw(_sb, gd.Viewport.Width, gd.Viewport.Height, in info);

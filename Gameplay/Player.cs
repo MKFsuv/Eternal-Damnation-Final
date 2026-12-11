@@ -4,8 +4,9 @@ using Microsoft.Xna.Framework;
 namespace Eternal_Damnation_Final;
 
 /// <summary>
-/// The human soldier. Fast, DOOM-style movement (instant accel, dash, jump) over a multi-level world
+/// The horned knight. Fast, DOOM-style movement (instant accel, dash, jump, melee lunges) over a multi-level world
 /// (terrain, decks, ramps, crates), with a rigid-part pose quantised for stiff, punchy N64-style animation.
+/// The pose changes per equipped weapon (rifle, sword, fists, chainsaw, lawn mower, spell hand).
 /// </summary>
 public sealed class Player
 {
@@ -16,10 +17,17 @@ public sealed class Player
     public const float DashCooldown = 0.65f, MaxSlope = 1.1f, SlagDps = 22f;
     public bool Grounded, Dead, OnSlag;
     public float ShootTimer, HurtTimer, Invuln, DashTimer, DashCd, RunPhase, DeathT, Recoil;
-    public Vector3 MuzzleWorld;
+    public Vector3 MuzzleWorld, HandWorld;
+
+    // Set by the Arsenal each frame.
+    public int Weapon;
+    public float SpeedMul = 1f, AimYaw, AimTimer, AttackT = 99f, AttackDur = 0.3f, CastT = 99f, SpellReady = 1f;
+    public int AttackSide;
+    public bool EngineOn;
 
     Vector3 _dashDir;
-    Matrix _torso, _head, _armL, _armR, _legL, _legR;
+    float _dashSpeed = DashSpeed, _time, _capeAng = 0.1f;
+    Matrix _torso, _head, _armL, _armR, _legL, _legR, _mower, _cape;
 
     public void Reset(World world)
     {
@@ -30,7 +38,10 @@ public sealed class Player
         Dead = false;
         Grounded = true;
         OnSlag = false;
-        ShootTimer = HurtTimer = Invuln = DashTimer = DashCd = RunPhase = DeathT = Recoil = 0f;
+        ShootTimer = HurtTimer = Invuln = DashTimer = DashCd = RunPhase = DeathT = Recoil = AimTimer = 0f;
+        AttackT = CastT = 99f;
+        SpeedMul = 1f;
+        Weapon = 0;
     }
 
     public bool Damage(float amount)
@@ -42,21 +53,53 @@ public sealed class Player
         return true;
     }
 
+    /// <summary>Continuous damage (fire, flamethrower) that ignores hit invulnerability.</summary>
+    public void Burn(float amount)
+    {
+        if (Dead) return;
+        Hp -= amount;
+        HurtTimer = MathF.Max(HurtTimer, 0.12f);
+    }
+
     public void OnShot()
     {
         ShootTimer = 0.4f;
         Recoil = 1f;
     }
 
+    /// <summary>Face a direction for a short time (melee/spell aim).</summary>
+    public void FaceFor(float yaw, float time)
+    {
+        AimYaw = yaw;
+        AimTimer = MathF.Max(AimTimer, time);
+    }
+
+    public void StartAttack(float duration, int side)
+    {
+        AttackT = 0f;
+        AttackDur = duration;
+        AttackSide = side;
+    }
+
+    /// <summary>Short burst of movement toward a melee target.</summary>
+    public void Lunge(Vector3 dirFlat, float speed, float time)
+    {
+        _dashDir = dirFlat;
+        _dashSpeed = speed;
+        DashTimer = MathF.Max(DashTimer, time);
+    }
+
     public void Update(float dt, InputMap input, ChaseCamera cam, World world, Sfx sfx)
     {
-        ShootTimer -= dt; HurtTimer -= dt; Invuln -= dt; DashTimer -= dt; DashCd -= dt;
+        _time += dt;
+        ShootTimer -= dt; HurtTimer -= dt; Invuln -= dt; DashTimer -= dt; DashCd -= dt; AimTimer -= dt;
+        AttackT += dt; CastT += dt;
         Recoil = MathF.Max(0f, Recoil - dt * 9f);
 
         if (Dead)
         {
             DeathT += dt;
-            Pose(cam, 0f);
+            Pose(cam, 0f, dt);
             return;
         }
 
@@ -65,7 +108,7 @@ public sealed class Player
         Vector3 wish = fwd * mv.Y + right * mv.X;
 
         var hv = new Vector2(Vel.X, Vel.Z);
-        var target = new Vector2(wish.X, wish.Z) * RunSpeed;
+        var target = new Vector2(wish.X, wish.Z) * RunSpeed * SpeedMul;
         float accel = Grounded ? 85f : 32f;
         Vector2 diff = target - hv;
         float dl = diff.Length();
@@ -74,11 +117,12 @@ public sealed class Player
         if (input.Dash && DashCd <= 0f)
         {
             _dashDir = wish.LengthSquared() > 0.01f ? Vector3.Normalize(wish) : new Vector3(MathF.Sin(Yaw), 0, MathF.Cos(Yaw));
+            _dashSpeed = DashSpeed;
             DashTimer = 0.16f;
             DashCd = DashCooldown;
             sfx.Dash();
         }
-        if (DashTimer > 0f) hv = new Vector2(_dashDir.X, _dashDir.Z) * DashSpeed;
+        if (DashTimer > 0f) hv = new Vector2(_dashDir.X, _dashDir.Z) * _dashSpeed;
 
         if (input.Jump && Grounded)
         {
@@ -127,15 +171,18 @@ public sealed class Player
 
         float speed = new Vector2(Vel.X, Vel.Z).Length();
         float targetYaw = Yaw;
-        if (ShootTimer > 0f) targetYaw = cam.Yaw;
+        if (AimTimer > 0f) targetYaw = AimYaw;
+        else if (ShootTimer > 0f) targetYaw = cam.Yaw;
         else if (speed > 0.5f) targetYaw = MathF.Atan2(Vel.X, Vel.Z);
         Yaw += MathHelper.WrapAngle(targetYaw - Yaw) * (1f - MathF.Exp(-22f * dt));
 
         RunPhase += speed * dt * 1.35f;
-        Pose(cam, speed);
+        Pose(cam, speed, dt);
     }
 
-    void Pose(ChaseCamera cam, float speed)
+    static float Step4(float t) => MathF.Round(MathHelper.Clamp(t, 0f, 1f) * 4f) / 4f; // stiff 4-frame tweening
+
+    void Pose(ChaseCamera cam, float speed, float dt)
     {
         float run = Grounded ? MathHelper.Clamp(speed / RunSpeed, 0f, 1f) : 0f;
         float s = MathF.Sin(RunPhase);
@@ -145,36 +192,138 @@ public sealed class Player
 
         float legL = swing, legR = -swing, armL = -swing * 0.8f, armR = -0.65f + swing * 0.4f;
         float lean = run * 0.18f + (DashTimer > 0f ? 0.4f : 0f);
+        float twist = 0f;
         if (!Grounded) { legL = -0.7f; legR = 0.35f; armL = -2.3f; }
-        if (ShootTimer > 0f)
+
+        bool attacking = AttackT < AttackDur;
+        float at = attacking ? AttackT / AttackDur : 1f;
+        float jitter = EngineOn ? 0.05f * MathF.Sin(_time * 70f) : 0f;
+        switch (Weapon)
         {
-            float ap = -MathHelper.PiOver2 + cam.Pitch * 0.6f - Recoil * 0.25f;
-            armR = ap;
-            armL = ap + 0.18f;
+            case Arsenal.Rifle:
+                if (ShootTimer > 0f)
+                {
+                    float ap = -MathHelper.PiOver2 + cam.Pitch * 0.6f - Recoil * 0.25f;
+                    armR = ap;
+                    armL = ap + 0.18f;
+                }
+                break;
+            case Arsenal.Sword:
+                armR = -0.95f;
+                if (attacking)
+                {
+                    float q = Step4(at * 1.4f);
+                    armR = MathHelper.Lerp(-2.9f, -0.35f, q);
+                    twist = MathHelper.Lerp(0.75f, -0.75f, q) * (AttackSide == 0 ? 1f : -1f);
+                    lean += 0.15f;
+                }
+                armL = MathF.Min(armL, -0.4f);
+                break;
+            case Arsenal.Fists:
+                armR = -1.25f; armL = -1.25f; // guard up
+                if (attacking)
+                {
+                    float q = Step4(at * 1.6f);
+                    if (AttackSide == 2)
+                    {
+                        armR = MathHelper.Lerp(-0.3f, -2.9f, q); // uppercut
+                        lean -= 0.2f;
+                    }
+                    else
+                    {
+                        float punch = q < 1f ? -1.62f : -1.25f;
+                        if (AttackSide == 0) armR = punch; else armL = punch;
+                        twist = (AttackSide == 0 ? -0.35f : 0.35f) * (1f - q * 0.5f);
+                        lean += 0.2f;
+                    }
+                }
+                break;
+            case Arsenal.Chainsaw:
+                armR = -1.25f + jitter;
+                armL = -1.15f + jitter;
+                lean += 0.1f;
+                break;
+            case Arsenal.Mower:
+                armR = -0.85f + jitter * 0.5f;
+                armL = -0.85f + jitter * 0.5f;
+                lean += 0.12f;
+                break;
+            default: // spells: casting hand forward
+                armR = MathF.Max(armR, -0.7f);
+                armL = CastT < 0.3f ? -1.6f : -0.55f;
+                break;
         }
 
         Matrix root = Matrix.CreateRotationY(Yaw);
         root.Translation = Pos;
-        _torso = Matrix.CreateRotationX(lean) * Matrix.CreateTranslation(0, 0.95f + bob, 0) * root;
-        _head = Matrix.CreateTranslation(0, 0.62f, 0) * _torso;
+        _torso = Matrix.CreateRotationY(twist) * Matrix.CreateRotationX(lean) * Matrix.CreateTranslation(0, 0.95f + bob, 0) * root;
+        _head = Matrix.CreateRotationY(-twist * 0.5f) * Matrix.CreateTranslation(0, 0.62f, 0) * _torso;
         _armR = Matrix.CreateRotationX(armR) * Matrix.CreateTranslation(-0.46f, 0.55f, 0) * _torso; // right = -X
         _armL = Matrix.CreateRotationX(armL) * Matrix.CreateTranslation(0.46f, 0.55f, 0) * _torso;
         _legR = Matrix.CreateRotationX(legR) * Matrix.CreateTranslation(-0.17f, 0.95f + bob, 0) * root;
         _legL = Matrix.CreateRotationX(legL) * Matrix.CreateTranslation(0.17f, 0.95f + bob, 0) * root;
+        // Cape: world-space hang angle (bottom swings back), stepped idle sway, flung back when running/airborne/dashing.
+        // It's parented to the torso, so subtract the torso lean to get its local angle.
+        float sway = MathF.Round(MathF.Sin(_time * 1.6f) * 2f) / 2f * 0.05f;
+        float capeTarget = 0.12f + sway + 0.5f * run;
+        if (!Grounded) capeTarget = 0.85f;
+        if (DashTimer > 0f) capeTarget = 0.95f;
+        _capeAng += (capeTarget - _capeAng) * (1f - MathF.Exp(-7f * dt));
+        float capeLocal = MathF.Round(_capeAng * 16f) / 16f - lean;
+        _cape = Matrix.CreateRotationX(capeLocal) * Matrix.CreateTranslation(0, 0.64f, -0.27f) * _torso;
+        _mower = Matrix.CreateTranslation(Models.MowerOffset + new Vector3(0, MathF.Abs(jitter) * 0.6f, 0)) * root;
         MuzzleWorld = Vector3.Transform(Models.MuzzleLocal, _armR);
+        HandWorld = Vector3.Transform(new Vector3(0, -0.72f, 0.05f), _armL);
     }
 
-    public void Draw(DynamicBatch lit, Models m)
+    /// <summary>World position of the mower deck centre (for damage).</summary>
+    public Vector3 MowerCenter => Vector3.Transform(new Vector3(0, 0.35f, 0.1f), _mower);
+    /// <summary>World position and direction of the mower's side chute (right side).</summary>
+    public Vector3 ChutePos => Vector3.Transform(new Vector3(-1.2f, 0.32f, 0f), _mower);
+    public Vector3 RightDir => new(-MathF.Cos(Yaw), 0, MathF.Sin(Yaw));
+    public Vector3 FacingDir => new(MathF.Sin(Yaw), 0, MathF.Cos(Yaw));
+
+    public void Draw(DynamicBatch lit, DynamicBatch glow, Models m, float time)
     {
         if (Dead) return; // the body bursts into gibs on death
         Color tint = HurtTimer > 0f ? new Color(255, 150, 150) : Color.White;
         float flash = HurtTimer > 0.2f ? 0.6f : 0f;
         lit.Add(m.Torso, ref _torso, tint, flash);
         lit.Add(m.Head, ref _head, tint, flash);
-        lit.Add(m.Arm, ref _armR, tint, flash);
-        lit.Add(m.Gun, ref _armR, Color.White);
-        lit.Add(m.Arm, ref _armL, tint, flash);
+        lit.Add(m.ArmR, ref _armR, tint, flash);
+        lit.Add(m.ArmL, ref _armL, tint, flash);
         lit.Add(m.Leg, ref _legR, tint, flash);
         lit.Add(m.Leg, ref _legL, tint, flash);
+        lit.Add(m.Cape, ref _cape, tint, flash);
+        float ember = 0.8f + 0.2f * MathF.Sin(time * 9f) * MathF.Sin(time * 3.7f);
+        glow.Add(m.CapeGlow, ref _cape, Color.White * ember);
+        glow.Add(m.HelmGlow, ref _head, Color.White * (0.9f + 0.1f * MathF.Sin(time * 5f)));
+        switch (Weapon)
+        {
+            case Arsenal.Rifle: lit.Add(m.Gun, ref _armR, Color.White); break;
+            case Arsenal.Sword:
+                lit.Add(m.Sword, ref _armR, Color.White);
+                glow.Add(m.SwordRunes, ref _armR, Color.White * ember);
+                break;
+            case Arsenal.Chainsaw: lit.Add(m.Chainsaw, ref _armR, Color.White); break;
+            case Arsenal.Mower: lit.Add(m.Mower, ref _mower, Color.White); break;
+            case Arsenal.Fists: break;
+            default:
+            {
+                Color c = Weapon switch
+                {
+                    Arsenal.Fireball => new Color(255, 120, 20),
+                    Arsenal.Lightning => new Color(140, 210, 255),
+                    Arsenal.Void => new Color(170, 60, 255),
+                    _ => new Color(255, 210, 90),
+                };
+                float pulse = 0.85f + 0.15f * MathF.Sin(time * 12f);
+                float size = (CastT < 0.2f ? 0.55f : 0.32f) * pulse * (0.5f + 0.5f * SpellReady);
+                Matrix w = Matrix.CreateScale(size) * Matrix.CreateFromYawPitchRoll(time * 5f, time * 3f, 0f);
+                w.Translation = HandWorld;
+                glow.Add(m.Shard, ref w, c * (0.4f + 0.6f * SpellReady));
+                break;
+            }
+        }
     }
 }

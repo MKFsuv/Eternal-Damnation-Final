@@ -40,8 +40,14 @@ public static class WorldGen
         BuildTerrain(d, ox, oz, glow, rng);
 
         Vector2 gate = TerrainFn.GatePos;
+        _chokes ??= new List<Vector3>();
+        _chokes.Clear();
         if (gate.X >= ox && gate.X < ox + S && gate.Y >= oz && gate.Y < oz + S)
+        {
             BuildGate(lit, glow, blocks, circles);
+            Choke(new Vector2(gate.X - 8f, gate.Y + 4f));
+            Choke(new Vector2(gate.X + 8f, gate.Y + 4f));
+        }
 
         int want = 1 + rng.Next(3), placed = 0;
         for (int attempt = 0; attempt < 12 && placed < want; attempt++)
@@ -80,10 +86,30 @@ public static class WorldGen
         d.MaxY = maxY;
         d.Blocks = blocks.ToArray();
         d.Circles = circles.ToArray();
+
+        // Terrain ramps (walkable slopes between terraces) are natural lanes too.
+        int terrainChokes = 0;
+        for (int j = 4; j < S && terrainChokes < 4; j += 8)
+        for (int i = 4; i < S && terrainChokes < 4; i += 8)
+        {
+            float x = ox + i, z = oz + j;
+            if (TerrainFn.RampMask(x, z) < 0.6f) continue;
+            float sx = TerrainFn.Height(x + 1, z) - TerrainFn.Height(x - 1, z), sz = TerrainFn.Height(x, z + 1) - TerrainFn.Height(x, z - 1);
+            float slope = MathF.Sqrt(sx * sx + sz * sz) * 0.5f;
+            if (slope < 0.15f || slope > 0.6f || TerrainFn.IsSlag(x, z) || InsideBlocks(blocks, x, z, 1.5f)) continue;
+            Choke(new Vector2(x, z));
+            terrainChokes++;
+        }
+        d.Chokes = _chokes.ToArray();
         d.LitV = lit.Build().V;
         d.GlowV = glow.Build().V;
         return d;
     }
+
+    // Chokepoints found while generating this chunk (worker-thread local).
+    [ThreadStatic] static List<Vector3> _chokes;
+
+    static void Choke(Vector2 p) => _chokes.Add(new Vector3(p.X, TerrainFn.Height(p.X, p.Y), p.Y));
 
     static int Seed(int cx, int cz)
     {
@@ -274,7 +300,8 @@ public static class WorldGen
         pillars[3] = Block.Box(x1 - 1.1f, z1 - 1.1f, x1 - 0.3f, z1 - 0.3f, gmin - 1f, top - 0.6f);
         cand.AddRange(pillars);
 
-        if (!Ramp(cand, rng.Next(4), x0, z0, x1, z1, px, pz, top, out Block ramp)) return false;
+        int side = rng.Next(4);
+        if (!Ramp(cand, side, x0, z0, x1, z1, px, pz, top, out Block ramp)) return false;
         cand.Add(ramp);
 
         // Server box on the deck (solid, cover up top).
@@ -284,6 +311,8 @@ public static class WorldGen
 
         if (!Fits(blocks, cand, ox, oz)) return false;
         blocks.AddRange(cand);
+        // Chokepoint: the foot of the ramp.
+        Choke(side switch { 0 => new Vector2(ramp.MaxX + 2f, pz), 1 => new Vector2(ramp.MinX - 2f, pz), 2 => new Vector2(px, ramp.MaxZ + 2f), _ => new Vector2(px, ramp.MinZ - 2f) });
 
         DrawBlock(lit, slab, Steel, SteelLight, Floor, bottom: true);
         foreach (var p in pillars) DrawBlock(lit, p, SteelDark, Steel, Steel);
@@ -367,6 +396,10 @@ public static class WorldGen
         cand.AddRange(stairs);
         if (!Fits(blocks, cand, ox, oz)) return false;
         blocks.AddRange(cand);
+        // Chokepoints: the foot of the stairs and the lane under the bridge.
+        var last = stairs[stairs.Count - 1];
+        Choke(alongX ? new Vector2(last.MinX - 1.6f, a.Y) : new Vector2(a.X, last.MinZ - 1.6f));
+        Choke(new Vector2(px, pz));
 
         DrawBlock(lit, ta, ConcreteDark, Concrete, ConcreteTop);
         DrawBlock(lit, tc, ConcreteDark, Concrete, ConcreteTop);
@@ -418,6 +451,15 @@ public static class WorldGen
         }
         if (cand.Count == 0 || !Fits(blocks, cand, ox, oz)) return false;
         blocks.AddRange(cand);
+        // Chokepoints: around the ends of tall walls (the gaps paths squeeze through).
+        foreach (var w in cand)
+        {
+            if (w.TopA - w.Bottom < 2.5f) continue;
+            bool ax = w.MaxX - w.MinX > w.MaxZ - w.MinZ;
+            float mx = (w.MinX + w.MaxX) * 0.5f, mz = (w.MinZ + w.MaxZ) * 0.5f;
+            if (ax) { Choke(new Vector2(w.MinX - 1.6f, mz)); Choke(new Vector2(w.MaxX + 1.6f, mz)); }
+            else { Choke(new Vector2(mx, w.MinZ - 1.6f)); Choke(new Vector2(mx, w.MaxZ + 1.6f)); }
+        }
         foreach (var w in cand)
         {
             DrawBlock(lit, w, ConcreteDark, Concrete, ConcreteTop);

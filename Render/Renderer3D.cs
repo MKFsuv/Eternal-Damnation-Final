@@ -50,7 +50,7 @@ public sealed class Renderer3D
         Fx.DirectionalLight2.Enabled = false;
 
         Lit = new DynamicBatch(gd, 300_000);
-        Glow = new DynamicBatch(gd, 80_000);
+        Glow = new DynamicBatch(gd, 180_000);
 
         var verts = BuildSky();
         _sky = new VertexBuffer(gd, VertexPositionColorNormal.Declaration, verts.Length, BufferUsage.WriteOnly);
