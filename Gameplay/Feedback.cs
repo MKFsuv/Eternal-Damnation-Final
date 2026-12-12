@@ -247,7 +247,8 @@ public sealed class Feedback
         {
             float a = (i / 8f - 0.5f) * 2.4f;
             Vector3 p = origin + (dir * MathF.Cos(a) + right * MathF.Sin(a)) * range * 0.8f + new Vector3(0, 0.2f - i * 0.05f, 0);
-            Emit(Flash, p, Vector3.Zero, new Vector3(0.3f, 0.12f, 0.3f), 0.1f, new Color(255, 240, 220));
+            // Small and dim: in first person this arc sits right in front of your eyes.
+            Emit(Flash, p, Vector3.Zero, new Vector3(0.12f, 0.05f, 0.12f), 0.08f, new Color(120, 100, 90));
         }
     }
 
@@ -448,7 +449,7 @@ public sealed class Feedback
             }
         }
 
-        var emberCol = new Color(255, 105, 30);
+        var emberCol = new Color(200, 96, 44); // softer ash embers (additive)
         for (int i = 0; i < EmberCount; i++)
         {
             Matrix w = Matrix.CreateScale(0.07f);

@@ -17,7 +17,6 @@ public sealed class InputMap
 
     public Vector2 Move;   // x = strafe right, y = forward
     public Vector2 Look;   // radians this frame: x = yaw right, y = pitch down
-    public float Zoom;
     public bool Fire, Jump, Dash, Pause, Fullscreen, Debug, Restart, Quit, Click, MacQuit;
     public int WeaponSelect = -1, WeaponCycle;          // 1–9 keys / wheel / d-pad left-right
     public bool DevTime, DevHunter, DevGlitcher, DevTank; // F5 / F6 / F7 / F8 (only honoured with the F3 overlay on)
@@ -52,7 +51,6 @@ public sealed class InputMap
         if (_k.IsKeyDown(Keys.D) || _k.IsKeyDown(Keys.Right)) mv.X += 1;
         if (_k.IsKeyDown(Keys.A) || _k.IsKeyDown(Keys.Left)) mv.X -= 1;
         Look = Vector2.Zero;
-        Zoom = 0f;
 
         if (_g.IsConnected)
         {
@@ -60,11 +58,7 @@ public sealed class InputMap
             if (ls.LengthSquared() > 0.01f || rs.LengthSquared() > 0.01f) GamepadActive = true;
             mv += ls;
             Look += new Vector2(rs.X, -rs.Y) * StickSensitivity * dt;
-            if (_g.IsButtonDown(Buttons.DPadUp)) Zoom -= 8f * dt;
-            if (_g.IsButtonDown(Buttons.DPadDown)) Zoom += 8f * dt;
         }
-        if (_k.IsKeyDown(Keys.Z)) Zoom -= 8f * dt;
-        if (_k.IsKeyDown(Keys.X)) Zoom += 8f * dt;
         if (mv.LengthSquared() > 1f) mv.Normalize();
         Move = mv;
 

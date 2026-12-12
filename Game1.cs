@@ -23,7 +23,7 @@ namespace Eternal_Damnation_Final
         readonly FlowField _flow = new();
         Models _models;
         readonly InputMap _in = new();
-        readonly ChaseCamera _cam = new();
+        readonly FirstPersonCamera _cam = new();
         readonly Player _player = new();
         readonly Weapon _gun = new();
         readonly Horde _horde = new();
@@ -253,7 +253,8 @@ namespace Eternal_Damnation_Final
         {
             _world.LoadSync(Vector3.Zero);
             _player.Reset(_world);
-            _cam.Reset(_player, _world);
+            _player.ShowBody = _viewer;
+            _cam.Reset(_player);
             _gun.Reset();
             _horde.Reset();
             _arsenal.Reset();
@@ -302,7 +303,8 @@ namespace Eternal_Damnation_Final
                     if (!_in.Captured && _in.Click) _in.SetCaptured(this, true);
                     _fx.UpdateRealtime(dt);
                     if (_fx.HitStop <= 0f) Simulate(dt);
-                    _cam.Update(dt, _in, _player, _world, _fx.Trauma, aspect, _rng, false);
+                    _cam.Update(dt, _in, _player, _fx.Trauma, aspect, _rng, false);
+                    _player.UpdateViewModel(_cam);
                     if (_viewer) _cam.Inspect(_world, _player.Pos + new Vector3(0, 1.25f, 0), _botT * 0.5f, 3.6f, 0.35f);
                     break;
 
@@ -310,7 +312,8 @@ namespace Eternal_Damnation_Final
                     if (_in.Pause && IsActive) SetState(GameState.Playing);
                     else if (_in.Restart) Restart();
                     else if (_in.Quit) Exit();
-                    _cam.Update(0f, _in, _player, _world, 0f, aspect, _rng, false);
+                    _cam.Update(0f, _in, _player, 0f, aspect, _rng, false);
+                    _player.UpdateViewModel(_cam);
                     break;
 
                 case GameState.Dead:
@@ -322,9 +325,9 @@ namespace Eternal_Damnation_Final
                         _horde.Update(dt, _player, _flow, _proj, _fires, Vector3.Zero, 0f, _rng);
                         _fires.Update(dt, _player, _horde, _fx, Vector3.Zero, 0f);
                         _proj.Update(dt, _world, _player, _horde, _fx, _sfx, Vector3.Zero, 0f);
-                        _fx.Update(dt, _cam.Focus);
+                        _fx.Update(dt, _cam.Position);
                     }
-                    _cam.Update(dt, _in, _player, _world, _fx.Trauma, aspect, _rng, true);
+                    _cam.Update(dt, _in, _player, _fx.Trauma, aspect, _rng, true);
                     if (_stateTime > 1f && (_in.Restart || _in.AnyConfirm)) Restart();
                     break;
             }
@@ -379,7 +382,7 @@ namespace Eternal_Damnation_Final
             if (_player.Hp <= 0f && !_player.Dead) Die();
 
             if (!_botClean && !_viewer) _spawner.Update(dt, _runTime, _horde, _player, _flow, _rng);
-            _fx.Update(dt, _cam.Focus);
+            _fx.Update(dt, _cam.Position);
 
             float tMin = _cam.Boom * 0.9f;
             float tWorld = _world.Raycast(_cam.Position, _cam.Forward, tMin, _gun.Range);
@@ -422,6 +425,18 @@ namespace Eternal_Damnation_Final
             _r.SetGlow();
             _world.DrawGlow(_r);
             _r.FlushGlow();
+
+            // First-person hands + weapon, drawn last over a cleared depth buffer.
+            if (!_player.ShowBody && !_player.Dead)
+            {
+                _r.BeginViewModel(_cam.ViewModelProjection);
+                _player.DrawViewModel(_r.Lit, _r.Glow, _models, _time);
+                _r.SetLit();
+                _r.FlushLit();
+                _r.SetGlow();
+                _r.FlushGlow();
+                _r.EndViewModel();
+            }
 
             var info = new HudInfo
             {

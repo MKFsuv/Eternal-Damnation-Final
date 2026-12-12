@@ -25,7 +25,7 @@ public sealed class Arsenal
     public bool Cutting;
 
     Player _p;
-    ChaseCamera _cam;
+    FirstPersonCamera _cam;
     Horde _horde;
     World _world;
     Projectiles _proj;
@@ -41,7 +41,7 @@ public sealed class Arsenal
 
     static readonly Color Cyan = new(140, 210, 255), Violet = new(170, 60, 255), Gold = new(255, 200, 80), Orange = new(255, 130, 30);
 
-    public void Init(Player p, ChaseCamera cam, Horde horde, World world, Projectiles proj, Feedback fx, Sfx sfx, Weapon rifle, Random rng)
+    public void Init(Player p, FirstPersonCamera cam, Horde horde, World world, Projectiles proj, Feedback fx, Sfx sfx, Weapon rifle, Random rng)
     {
         _p = p; _cam = cam; _horde = horde; _world = world; _proj = proj; _fx = fx; _sfx = sfx; _rifle = rifle; _rng = rng;
     }

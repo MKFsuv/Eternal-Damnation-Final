@@ -17,7 +17,7 @@ public sealed class Spawner
     public void Reset()
     {
         _acc = 0f;
-        _burstTimer = 35f;
+        _burstTimer = 20f;
         _hunterTimer = _glitchTimer = _tankTimer = 0f;
     }
 
@@ -28,13 +28,15 @@ public sealed class Spawner
     {
         float tm = runTime / 60f;
         var drones = horde.Drones;
-        int target = Math.Min(SoftCap, 14 + (int)(tm * 12f));
-        float rate = 3f + tm * 1.5f;
+        // Owner feedback: "not enough enemies spawn at once" → a real crowd from the start (60), filling toward the
+        // soft cap within ~10 minutes, spawned fast enough that kills are replaced quickly.
+        int target = Math.Min(SoftCap, 60 + (int)(tm * 26f));
+        float rate = 8f + tm * 2f;
         float hp = 1f + tm * 0.12f;
         float speed = MathF.Min(6.4f + tm * 0.12f, 10.5f);
         float dmg = 6f + tm * 0.5f;
 
-        _acc = MathF.Min(_acc + dt * rate, 6f);
+        _acc = MathF.Min(_acc + dt * rate, 12f);
         while (_acc >= 1f)
         {
             _acc -= 1f;
@@ -46,8 +48,8 @@ public sealed class Spawner
         if (_burstTimer <= 0f)
         {
             // Swarm burst from one direction: forces the player to move.
-            _burstTimer = MathF.Max(18f, 40f - tm);
-            int n = 16 + (int)(tm * 5f);
+            _burstTimer = MathF.Max(15f, 32f - tm);
+            int n = 30 + (int)(tm * 6f);
             float baseAng = rng.NextSingle() * MathHelper.TwoPi;
             for (int i = 0; i < n && drones.Alive < HardCap; i++)
                 TrySpawn(horde, EnemyKind.Drone, flow, p.Pos, baseAng, 0.35f, 64f, 80f, tm, rng, speedMul: 1.08f);

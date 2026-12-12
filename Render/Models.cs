@@ -50,9 +50,24 @@ public sealed class Models
     /// <summary>Mower origin relative to the player root (in front, on the ground).</summary>
     public static readonly Vector3 MowerOffset = new(0f, 0f, 2.0f);
 
+    /// <summary>Knight + weapon palette → texture material. Anything not listed is plate metal.</summary>
+    static readonly System.Collections.Generic.Dictionary<uint, byte> _knightMat = BuildKnightMat();
+    static System.Collections.Generic.Dictionary<uint, byte> BuildKnightMat()
+    {
+        var d = new System.Collections.Generic.Dictionary<uint, byte>();
+        void Add(byte m, params Color[] cs) { foreach (var c in cs) d[c.PackedValue] = m; }
+        Add(Mat.Mail, Mail, MailDark);
+        Add(Mat.Cloth, Cloth, CapeRed, CapeDark, new Color(108, 18, 20), Braid, new Color(180, 178, 170), new Color(176, 174, 166), Leather);
+        Add(Mat.Wood, Wood, new Color(150, 26, 28), new Color(42, 18, 24), new Color(70, 44, 30)); // painted wooden shield
+        Add(Mat.None, Black);
+        for (int i = 0; i <= 5; i++) Add(Mat.Shell, Color.Lerp(HornDark, HornTip, i / 5f));
+        return d;
+    }
+    static byte KnightMat(Color c) => _knightMat.TryGetValue(c.PackedValue, out byte m) ? m : Mat.Metal;
+
     public Models()
     {
-        var b = new MeshBuilder();
+        var b = new MeshBuilder { Auto = KnightMat, TileScale = 0.3f, Round = 0.035f, BeamSides = 8 };
 
         Torso = BuildKnightTorso(b);
         Head = BuildKnightHead(b);
@@ -92,6 +107,7 @@ public sealed class Models
         Leg = b.Build();
 
         // ---- Swarm Drone: two stiff animation frames + a cheap far LOD ----
+        b.Auto = null; b.Mat = Mat.Shell; b.TileScale = 0.35f; b.Round = 0f; b.BeamSides = 4; // hundreds per frame: keep cheap
         DroneA = BuildDrone(b, 0, false);
         DroneB = BuildDrone(b, 1, false);
         DroneLow = BuildDrone(b, 0, true);
@@ -100,15 +116,20 @@ public sealed class Models
         b.Box(new(0.24f, 0.02f, 0.38f), new(0.34f, 0.09f, 0.5f), Color.White);
         DroneEye = b.Build();
 
-        // ---- Generic white primitives, tinted at draw time ----
+        // ---- Generic white primitives, tinted at draw time (untextured: particles, gibs, rings) ----
+        b.Mat = Mat.None;
         b.Box(new(-0.5f), new(0.5f), Color.White);
         Cube = b.Build();
         b.Octahedron(Vector3.Zero, new(0.5f, 0.5f, 0.5f), Color.White);
         Shard = b.Build();
 
+        b.Auto = KnightMat; b.TileScale = 0.3f; b.Round = 0.025f; b.BeamSides = 8;
         BuildWeapons(b);
+        b.Auto = null; b.Mat = Mat.Metal; b.TileScale = 0.45f; b.Round = 0.07f;
         BuildHunter(b);
+        b.Mat = Mat.Shell; b.TileScale = 0.3f; b.Round = 0f; b.BeamSides = 6;
         BuildGlitcher(b);
+        b.Mat = Mat.Metal; b.TileScale = 0.8f; b.Round = 0.12f; b.BeamSides = 10;
         BuildTank(b);
     }
 
@@ -168,7 +189,7 @@ public sealed class Models
         for (int s = -1; s <= 1; s += 2)
         {
             var c = new Vector3(s * 0.48f, 0.57f, 0f);
-            b.Ellipsoid(c, new(0.25f, 0.21f, 0.25f), 8, 3, SteelHi, Steel, hemisphere: true);
+            b.Ellipsoid(c, new(0.25f, 0.21f, 0.25f), 12, 4, SteelHi, Steel, hemisphere: true);
             Band(b, c, 0.258f, 0.258f, 0.555f, 0.585f, Gold, GoldDark);
             Band(b, c + new Vector3(s * 0.01f, 0, 0), 0.24f, 0.235f, 0.475f, 0.56f, Steel, SteelDark);
             Band(b, c + new Vector3(s * 0.01f, 0, 0), 0.245f, 0.24f, 0.465f, 0.48f, Gold, GoldDark);
@@ -189,7 +210,7 @@ public sealed class Models
     {
         // Pivot = neck. Great helm: box + dome, gold cross trim, visor slit, breathing holes, crown spikes.
         b.Box(new(-0.26f, 0.03f, -0.26f), new(0.26f, 0.44f, 0.26f), Steel, SteelHi, SteelDark);
-        b.Ellipsoid(new(0, 0.42f, 0), new(0.262f, 0.2f, 0.262f), 8, 3, SteelHi, Steel, hemisphere: true);
+        b.Ellipsoid(new(0, 0.42f, 0), new(0.262f, 0.2f, 0.262f), 12, 4, SteelHi, Steel, hemisphere: true);
         b.Box(new(-0.24f, 0.03f, 0.25f), new(0.24f, 0.37f, 0.28f), Steel, SteelHi, SteelDark);   // faceplate
         b.Box(new(-0.272f, 0.36f, -0.272f), new(0.272f, 0.405f, 0.286f), Gold, Gold, GoldDark);  // brow band
         b.Box(new(-0.25f, 0.235f, 0.27f), new(0.25f, 0.26f, 0.29f), Gold);                       // visor band
@@ -221,12 +242,23 @@ public sealed class Models
                 new(s * 0.71f, 0.75f, -0.07f), new(s * 0.68f, 0.99f, -0.07f), new(s * 0.56f, 1.17f, -0.05f),
             };
             float[] w = { 0.09f, 0.074f, 0.058f, 0.044f, 0.03f, 0.016f };
+            // Smooth curve: Catmull-Rom through the control points, 4 tube segments per span with tapering width,
+            // and a small sphere at every joint so the round tube never kinks.
+            var auto = b.Auto; b.Auto = null; b.Mat = Mat.Shell;
+            const int sub = 4;
+            Vector3 prev = p[0];
             for (int i = 0; i < p.Length - 1; i++)
+            for (int k = 1; k <= sub; k++)
             {
-                Color ca = Color.Lerp(HornDark, HornTip, i / 5f), cb = Color.Lerp(HornDark, HornTip, (i + 1) / 5f);
-                b.Beam(p[i], p[i + 1], w[i], ca, cb);
-                if (i > 0) b.Octahedron(p[i], new(w[i] * 1.25f), ca); // fills the joint between segments
+                float t = k / (float)sub, g0 = (i + (k - 1) / (float)sub) / (p.Length - 1), g1 = (i + t) / (p.Length - 1);
+                Vector3 cur = Vector3.CatmullRom(p[Math.Max(0, i - 1)], p[i], p[i + 1], p[Math.Min(p.Length - 1, i + 2)], t);
+                float wa = MathHelper.Lerp(w[0], w[^1], g0), wb = MathHelper.Lerp(w[0], w[^1], g1);
+                Color ca = Color.Lerp(HornDark, HornTip, g0), cb = Color.Lerp(HornDark, HornTip, g1);
+                b.Beam(prev, cur, (wa + wb) * 0.5f, ca, cb);
+                b.Ellipsoid(cur, new(wb * 1.12f), 8, 4, cb, cb);
+                prev = cur;
             }
+            b.Auto = auto;
             Spike(b, p[^1], p[^1] - p[^2], 0.014f, 0.06f, HornTip, HornTip);
             b.Beam(Vector3.Lerp(p[0], p[1], 0.25f), Vector3.Lerp(p[0], p[1], 0.5f), 0.095f, Gold, GoldDark); // gold root ring
             // White braids from under the helm, hanging over the chest.
@@ -557,6 +589,7 @@ public sealed class Models
         b.Octahedron(Vector3.Zero, new(0.34f, 0.34f, 0.34f), Color.White);
         GlitchCore = b.Build();
         // Unit ring in the XZ plane (radius 1), used for glitch rings, shockwaves and the shield rim.
+        b.Mat = Mat.None;
         for (int i = 0; i < 20; i++)
         {
             float a0 = i * MathHelper.TwoPi / 20f, a1 = (i + 1) * MathHelper.TwoPi / 20f;

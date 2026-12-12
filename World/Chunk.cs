@@ -40,9 +40,8 @@ public struct Circle
 public sealed class ChunkData
 {
     public int Cx, Cz;
-    public VertexPositionColorNormal[] TerrainV;
-    public short[] TerrainI;
-    public VertexPositionColorNormal[] LitV, GlowV;
+    public CpuMesh Terrain, Lit;   // grouped by material (textured)
+    public VertexPositionColorNormal[] GlowV;
     public Block[] Blocks;
     public Circle[] Circles;
     public float[] CellH;      // walk-surface height per 2 m cell (highest surface)
@@ -66,8 +65,8 @@ public sealed class Chunk : IDisposable
     public readonly BoundingBox Bounds;
 
     readonly VertexBuffer _terrainVb, _litVb, _glowVb;
-    readonly IndexBuffer _terrainIb;
-    readonly int _terrainTris, _litTris, _glowTris;
+    readonly int[] _terrainStart, _terrainCount, _litStart, _litCount;
+    readonly int _glowTris;
     public int VertexCount { get; }
 
     public Chunk(GraphicsDevice gd, ChunkData d)
@@ -76,17 +75,15 @@ public sealed class Chunk : IDisposable
         Blocks = d.Blocks; Circles = d.Circles; CellH = d.CellH; CellFlags = d.CellFlags; Chokes = d.Chokes ?? System.Array.Empty<Vector3>();
         Bounds = new BoundingBox(new Vector3(Cx * Size, d.MinY - 1f, Cz * Size), new Vector3((Cx + 1) * Size, d.MaxY + 12f, (Cz + 1) * Size));
 
-        _terrainVb = new VertexBuffer(gd, VertexPositionColorNormal.Declaration, d.TerrainV.Length, BufferUsage.WriteOnly);
-        _terrainVb.SetData(d.TerrainV);
-        _terrainIb = new IndexBuffer(gd, IndexElementSize.SixteenBits, d.TerrainI.Length, BufferUsage.WriteOnly);
-        _terrainIb.SetData(d.TerrainI);
-        _terrainTris = d.TerrainI.Length / 3;
+        _terrainVb = new VertexBuffer(gd, VertexPositionColorNormal.Declaration, d.Terrain.V.Length, BufferUsage.WriteOnly);
+        _terrainVb.SetData(d.Terrain.V);
+        _terrainStart = d.Terrain.Start; _terrainCount = d.Terrain.Count;
 
-        if (d.LitV.Length >= 3)
+        _litStart = d.Lit.Start; _litCount = d.Lit.Count;
+        if (d.Lit.V.Length >= 3)
         {
-            _litVb = new VertexBuffer(gd, VertexPositionColorNormal.Declaration, d.LitV.Length, BufferUsage.WriteOnly);
-            _litVb.SetData(d.LitV);
-            _litTris = d.LitV.Length / 3;
+            _litVb = new VertexBuffer(gd, VertexPositionColorNormal.Declaration, d.Lit.V.Length, BufferUsage.WriteOnly);
+            _litVb.SetData(d.Lit.V);
         }
         if (d.GlowV.Length >= 3)
         {
@@ -94,13 +91,13 @@ public sealed class Chunk : IDisposable
             _glowVb.SetData(d.GlowV);
             _glowTris = d.GlowV.Length / 3;
         }
-        VertexCount = d.TerrainV.Length + d.LitV.Length + d.GlowV.Length;
+        VertexCount = d.Terrain.V.Length + d.Lit.V.Length + d.GlowV.Length;
     }
 
     public void DrawLit(Renderer3D r)
     {
-        r.Draw(_terrainVb, _terrainIb, _terrainTris);
-        if (_litVb != null) r.Draw(_litVb, _litTris);
+        r.Draw(_terrainVb, _terrainStart, _terrainCount);
+        r.Draw(_litVb, _litStart, _litCount);
     }
 
     public void DrawGlow(Renderer3D r)
@@ -111,7 +108,6 @@ public sealed class Chunk : IDisposable
     public void Dispose()
     {
         _terrainVb.Dispose();
-        _terrainIb.Dispose();
         _litVb?.Dispose();
         _glowVb?.Dispose();
     }

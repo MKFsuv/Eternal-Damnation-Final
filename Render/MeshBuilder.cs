@@ -4,32 +4,83 @@ using Microsoft.Xna.Framework;
 
 namespace Eternal_Damnation_Final;
 
-/// <summary>An immutable triangle list kept on the CPU (so it can be batched/transformed each frame).</summary>
+/// <summary>
+/// An immutable triangle list kept on the CPU (so it can be batched/transformed each frame).
+/// Vertices are grouped by material: material m occupies V[Start[m] .. Start[m] + Count[m]).
+/// </summary>
 public sealed class CpuMesh
 {
     public readonly VertexPositionColorNormal[] V;
-    public CpuMesh(VertexPositionColorNormal[] v) { V = v; }
+    public readonly int[] Start, Count;
+    public CpuMesh(VertexPositionColorNormal[] v, int[] start, int[] count) { V = v; Start = start; Count = count; }
 }
 
 /// <summary>
 /// Builds low-poly, vertex-coloured triangle lists in code. Every primitive is emitted through <see cref="Xf"/>,
 /// so parts can be positioned/rotated while building. Normals are forced to face an "outward" hint so lighting is
 /// correct regardless of winding (we render with culling off).
+/// Texturing: each triangle gets the current <see cref="Mat"/> (or <see cref="Auto"/>(colour) if set) and box-projected
+/// UVs from its mesh-space position, so every primitive is textured without hand-made UVs.
 /// </summary>
 public sealed class MeshBuilder
 {
-    readonly List<VertexPositionColorNormal> _v = new(4096);
+    readonly List<VertexPositionColorNormal>[] _v = new List<VertexPositionColorNormal>[Eternal_Damnation_Final.Mat.Count];
     public Matrix Xf = Matrix.Identity;
+    /// <summary>Material for following triangles (ignored while <see cref="Auto"/> is set).</summary>
+    public byte Mat = Eternal_Damnation_Final.Mat.None;
+    /// <summary>Optional colour → material mapping (lets a whole palette-coloured model texture itself).</summary>
+    public Func<Color, byte> Auto;
+    /// <summary>Multiplies the material's tile size (small models use &lt; 1 so detail is to scale).</summary>
+    public float TileScale = 1f;
 
-    public int Count => _v.Count;
+    public MeshBuilder()
+    {
+        for (int i = 0; i < _v.Length; i++) _v[i] = new List<VertexPositionColorNormal>(i == 0 ? 4096 : 256);
+    }
+
+    public int Count
+    {
+        get { int n = 0; foreach (var l in _v) n += l.Count; return n; }
+    }
 
     public CpuMesh Build()
     {
-        var m = new CpuMesh(_v.ToArray());
-        _v.Clear();
-        Xf = Matrix.Identity;
-        return m;
+        int total = Count;
+        var v = new VertexPositionColorNormal[total];
+        var start = new int[Eternal_Damnation_Final.Mat.Count];
+        var count = new int[Eternal_Damnation_Final.Mat.Count];
+        int o = 0;
+        for (int m = 0; m < _v.Length; m++)
+        {
+            start[m] = o;
+            count[m] = _v[m].Count;
+            _v[m].CopyTo(v, o);
+            o += _v[m].Count;
+            _v[m].Clear();
+        }
+        Xf = Matrix.Identity; // material settings (Mat / Auto / TileScale) carry over to the next mesh
+        return new CpuMesh(v, start, count);
     }
+
+    /// <summary>Appends a triangle with box-projected UVs (projection axis = the face normal's dominant axis).</summary>
+    void Emit(Vector3 a, Vector3 na, Color ca, Vector3 b, Vector3 nb, Color cb, Vector3 c, Vector3 nc, Color cc, Vector3 face)
+    {
+        byte m = Auto != null ? Auto(ca) : Mat;
+        float inv = 1f / (Eternal_Damnation_Final.Mat.Tile[m] * TileScale);
+        float ax = MathF.Abs(face.X), ay = MathF.Abs(face.Y), az = MathF.Abs(face.Z);
+        int axis = ay >= ax && ay >= az ? 1 : (ax >= az ? 0 : 2);
+        var list = _v[m];
+        list.Add(new VertexPositionColorNormal(a, ca, na, Uv(a, axis, inv)));
+        list.Add(new VertexPositionColorNormal(b, cb, nb, Uv(b, axis, inv)));
+        list.Add(new VertexPositionColorNormal(c, cc, nc, Uv(c, axis, inv)));
+    }
+
+    static Vector2 Uv(Vector3 p, int axis, float inv) => axis switch
+    {
+        1 => new Vector2(p.X, p.Z) * inv,
+        0 => new Vector2(p.Z, -p.Y) * inv,
+        _ => new Vector2(p.X, -p.Y) * inv,
+    };
 
     public void Tri(Vector3 a, Vector3 b, Vector3 c, Color ca, Color cb, Color cc, Vector3 outward)
     {
@@ -42,18 +93,18 @@ public sealed class MeshBuilder
         if (n.LengthSquared() < 1e-12f) n = Vector3.UnitY;
         n.Normalize();
         if (Vector3.Dot(n, hint) < 0f) n = -n;
-        _v.Add(new VertexPositionColorNormal(a, ca, n));
-        _v.Add(new VertexPositionColorNormal(b, cb, n));
-        _v.Add(new VertexPositionColorNormal(c, cc, n));
+        Emit(a, n, ca, b, n, cb, c, n, cc, n);
     }
 
     public void Tri(Vector3 a, Vector3 b, Vector3 c, Color col, Vector3 outward) => Tri(a, b, c, col, col, col, outward);
 
     public void TriSmooth(Vector3 a, Vector3 na, Color ca, Vector3 b, Vector3 nb, Color cb, Vector3 c, Vector3 nc, Color cc)
     {
-        _v.Add(new VertexPositionColorNormal(Vector3.Transform(a, Xf), ca, SafeNorm(Vector3.TransformNormal(na, Xf))));
-        _v.Add(new VertexPositionColorNormal(Vector3.Transform(b, Xf), cb, SafeNorm(Vector3.TransformNormal(nb, Xf))));
-        _v.Add(new VertexPositionColorNormal(Vector3.Transform(c, Xf), cc, SafeNorm(Vector3.TransformNormal(nc, Xf))));
+        a = Vector3.Transform(a, Xf); b = Vector3.Transform(b, Xf); c = Vector3.Transform(c, Xf);
+        na = SafeNorm(Vector3.TransformNormal(na, Xf)); nb = SafeNorm(Vector3.TransformNormal(nb, Xf)); nc = SafeNorm(Vector3.TransformNormal(nc, Xf));
+        Vector3 face = Vector3.Cross(b - a, c - a);
+        if (face.LengthSquared() < 1e-12f) face = na + nb + nc;
+        Emit(a, na, ca, b, nb, cb, c, nc, cc, face);
     }
 
     static Vector3 SafeNorm(Vector3 v) => v.LengthSquared() < 1e-12f ? Vector3.UnitY : Vector3.Normalize(v);
@@ -67,6 +118,7 @@ public sealed class MeshBuilder
     public void Box(Vector3 min, Vector3 max, Color side, Color? top = null, Color? bottom = null)
     {
         Color t = top ?? side, bo = bottom ?? side;
+        if (Round > 0f) { RoundBox(min, max, Round, side, t, bo, null); return; }
         float x0 = min.X, y0 = min.Y, z0 = min.Z, x1 = max.X, y1 = max.Y, z1 = max.Z;
         Quad(new(x0, y1, z0), new(x1, y1, z0), new(x1, y1, z1), new(x0, y1, z1), t, Vector3.UnitY);
         Quad(new(x0, y0, z0), new(x1, y0, z0), new(x1, y0, z1), new(x0, y0, z1), bo, -Vector3.UnitY);
@@ -76,7 +128,61 @@ public sealed class MeshBuilder
         Quad(new(x0, y0, z0), new(x1, y0, z0), new(x1, y1, z0), new(x0, y1, z0), side, -Vector3.UnitZ);
     }
 
-    /// <summary>A square-section bar from a to b (limbs, claws, branches, girders).</summary>
+    static float Axis(Vector3 v, int a) => a == 0 ? v.X : a == 1 ? v.Y : v.Z;
+    static void SetAxis(ref Vector3 v, int a, float x) { if (a == 0) v.X = x; else if (a == 1) v.Y = x; else v.Z = x; }
+
+    /// <summary>
+    /// Box with rounded edges and corners: each face is a 3×3 grid whose border rows are pushed onto a quarter-round
+    /// of the given radius (two smooth-shaded segments per edge, ~108 triangles). Radius is capped to 30% of the
+    /// smallest side. sideTop (optional) blends the side faces from <paramref name="side"/> at the bottom to it at the top.
+    /// </summary>
+    public void RoundBox(Vector3 min, Vector3 max, float radius, Color side, Color top, Color bottom, Color? sideTop)
+    {
+        Vector3 c = (min + max) * 0.5f, h = (max - min) * 0.5f;
+        float r = MathF.Min(radius, 0.6f * MathF.Min(h.X, MathF.Min(h.Y, h.Z)));
+        Vector3 inner = h - new Vector3(r);
+        Span<float> vu = stackalloc float[4], vv = stackalloc float[4];
+        Span<Vector3> p = stackalloc Vector3[16], n = stackalloc Vector3[16];
+        Span<Color> col = stackalloc Color[16];
+        for (int a = 0; a < 3; a++)
+        for (int s = -1; s <= 1; s += 2)
+        {
+            int ua = (a + 1) % 3, va = (a + 2) % 3;
+            float hu = Axis(h, ua), hv = Axis(h, va);
+            vu[0] = -hu; vu[1] = -hu + r; vu[2] = hu - r; vu[3] = hu;
+            vv[0] = -hv; vv[1] = -hv + r; vv[2] = hv - r; vv[3] = hv;
+            for (int j = 0; j < 4; j++)
+            for (int i = 0; i < 4; i++)
+            {
+                Vector3 q = Vector3.Zero;
+                SetAxis(ref q, a, s * Axis(h, a));
+                SetAxis(ref q, ua, vu[i]);
+                SetAxis(ref q, va, vv[j]);
+                Vector3 k = Vector3.Clamp(q, -inner, inner), d = q - k;
+                Vector3 nn = d.LengthSquared() > 1e-12f ? Vector3.Normalize(d) : Vector3.Zero;
+                if (nn == Vector3.Zero) SetAxis(ref nn, a, s);
+                int idx = j * 4 + i;
+                p[idx] = c + k + nn * r;
+                n[idx] = nn;
+                if (a == 1) col[idx] = s > 0 ? top : bottom;
+                else col[idx] = sideTop.HasValue ? Color.Lerp(side, sideTop.Value, MathHelper.Clamp((p[idx].Y - min.Y) / (max.Y - min.Y), 0f, 1f)) : side;
+            }
+            for (int j = 0; j < 3; j++)
+            for (int i = 0; i < 3; i++)
+            {
+                int i00 = j * 4 + i, i10 = i00 + 1, i01 = i00 + 4, i11 = i00 + 5;
+                TriSmooth(p[i00], n[i00], col[i00], p[i10], n[i10], col[i10], p[i11], n[i11], col[i11]);
+                TriSmooth(p[i00], n[i00], col[i00], p[i11], n[i11], col[i11], p[i01], n[i01], col[i01]);
+            }
+        }
+    }
+
+    /// <summary>Max edge radius for <see cref="Box"/> (0 = sharp). Carries over between meshes like Mat.</summary>
+    public float Round;
+    /// <summary>Sides for <see cref="Beam"/>: 4 = square bar (cheap), 6+ = round smooth-shaded tube.</summary>
+    public int BeamSides = 4;
+
+    /// <summary>A bar from a to b (limbs, claws, branches, girders, pipes): square, or a round tube if BeamSides &gt; 4.</summary>
     public void Beam(Vector3 a, Vector3 b, float halfW, Color col, Color? colB = null)
     {
         Color cb = colB ?? col;
@@ -87,6 +193,22 @@ public sealed class MeshBuilder
         Vector3 up = MathF.Abs(f.Y) > 0.95f ? Vector3.UnitX : Vector3.UnitY;
         Vector3 r = Vector3.Normalize(Vector3.Cross(f, up));
         Vector3 u = Vector3.Cross(r, f);
+        if (BeamSides > 4)
+        {
+            int ns = BeamSides;
+            float rad = halfW * 1.12f; // same visual mass as the square bar
+            for (int k = 0; k < ns; k++)
+            {
+                float t0 = MathHelper.TwoPi * k / ns, t1 = MathHelper.TwoPi * (k + 1) / ns;
+                Vector3 d0 = r * MathF.Cos(t0) + u * MathF.Sin(t0), d1 = r * MathF.Cos(t1) + u * MathF.Sin(t1);
+                Vector3 pa0 = a + d0 * rad, pa1 = a + d1 * rad, pb0 = b + d0 * rad, pb1 = b + d1 * rad;
+                TriSmooth(pa0, d0, col, pa1, d1, col, pb1, d1, cb);
+                TriSmooth(pa0, d0, col, pb1, d1, cb, pb0, d0, cb);
+                Tri(a, pa0, pa1, col, -f);
+                Tri(b, pb0, pb1, cb, f);
+            }
+            return;
+        }
         r *= halfW; u *= halfW;
         Vector3 a0 = a - r - u, a1 = a + r - u, a2 = a + r + u, a3 = a - r + u;
         Vector3 b0 = b - r - u, b1 = b + r - u, b2 = b + r + u, b3 = b - r + u;

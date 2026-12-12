@@ -10,7 +10,7 @@ namespace Eternal_Damnation_Final;
 /// Produces: terrain mesh, walkable structures (platforms + ramps, overpasses + stairs, walls, crate stacks,
 /// server bunkers), dense props and glowing AI details.
 /// </summary>
-public static class WorldGen
+public static partial class WorldGen
 {
     const float S = Chunk.Size;
     const int TN = 65; // terrain verts per side (1 m grid)
@@ -25,15 +25,38 @@ public static class WorldGen
         GrassC = new(70, 64, 34), GrassTip = new(128, 108, 58), Rust = new(116, 62, 38), RustDark = new(70, 38, 26),
         BarrelRed = new(150, 28, 22), BarrelYel = new(196, 150, 30), Stone = new(70, 52, 56), StoneTop = new(96, 66, 64),
         Door = new(110, 14, 12),
+        Brick = new(128, 66, 52), BrickDark = new(88, 46, 38), BrickTop = new(116, 84, 72), Soot = new(44, 38, 40),
+        Glass = new(20, 22, 30), Rubber = new(30, 28, 30), CarBody = new(96, 104, 112), CarRust = new(120, 70, 44),
         GlowRed = new(255, 40, 20), GlowDim = new(150, 16, 10), GlowAmber = new(255, 150, 30), GlowYellow = new(255, 220, 90);
+
+    /// <summary>Texture material for a world-palette colour (structures and props texture themselves by colour).</summary>
+    static readonly Dictionary<uint, byte> _worldMat = BuildWorldMat();
+    static Dictionary<uint, byte> BuildWorldMat()
+    {
+        var d = new Dictionary<uint, byte>();
+        void Add(byte m, params Color[] cs) { foreach (var c in cs) d[c.PackedValue] = m; }
+        Add(Mat.Metal, Steel, SteelLight, SteelDark, Floor, Under, Hazard, HazardDark, Container, ContainerDark,
+            Rust, RustDark, BarrelRed, BarrelYel, Door, Cable, CableHi);
+        Add(Mat.Concrete, Concrete, ConcreteDark, ConcreteTop, Stone, StoneTop, Soot);
+        Add(Mat.Brick, Brick, BrickDark, BrickTop);
+        Add(Mat.Metal, CarBody, CarRust, Rubber);
+        Add(Mat.None, Glass);
+        Add(Mat.Wood, CrateC, CrateDark, CrateTop);
+        Add(Mat.Bark, Bark, BarkDark);
+        Add(Mat.Rock, RockA, RockB);
+        Add(Mat.Shell, Bone, BoneTip);
+        Add(Mat.None, GrassC, GrassTip);
+        return d;
+    }
+    static byte WorldMat(Color c) => _worldMat.TryGetValue(c.PackedValue, out byte m) ? m : Mat.Shell;
 
     public static ChunkData Generate(int cx, int cz)
     {
         var d = new ChunkData { Cx = cx, Cz = cz };
         float ox = cx * S, oz = cz * S;
         var rng = new Random(Seed(cx, cz));
-        var lit = new MeshBuilder();
-        var glow = new MeshBuilder();
+        var lit = new MeshBuilder { Auto = WorldMat, Round = 0.3f, BeamSides = 8 };
+        var glow = new MeshBuilder { BeamSides = 6 };
         var blocks = new List<Block>();
         var circles = new List<Circle>();
 
@@ -49,9 +72,7 @@ public static class WorldGen
             Choke(new Vector2(gate.X + 8f, gate.Y + 4f));
         }
 
-        int want = 1 + rng.Next(3), placed = 0;
-        for (int attempt = 0; attempt < 12 && placed < want; attempt++)
-            if (TryStructure(lit, glow, blocks, ox, oz, rng)) placed++;
+        BuildCity(lit, glow, blocks, circles, ox, oz, rng);
 
         BuildProps(lit, glow, blocks, circles, ox, oz, rng);
 
@@ -101,7 +122,7 @@ public static class WorldGen
             terrainChokes++;
         }
         d.Chokes = _chokes.ToArray();
-        d.LitV = lit.Build().V;
+        d.Lit = lit.Build();
         d.GlowV = glow.Build().V;
         return d;
     }
@@ -124,6 +145,7 @@ public static class WorldGen
     static void BuildTerrain(ChunkData d, float ox, float oz, MeshBuilder glow, Random rng)
     {
         var v = new VertexPositionColorNormal[TN * TN];
+        var mats = new byte[TN * TN];
         float minY = float.MaxValue, maxY = float.MinValue;
         for (int j = 0; j < TN; j++)
         for (int i = 0; i < TN; i++)
@@ -134,20 +156,26 @@ public static class WorldGen
             float dz = TerrainFn.Height(x, z + 0.5f) - TerrainFn.Height(x, z - 0.5f);
             var n = Vector3.Normalize(new Vector3(-dx, 1f, -dz));
             v[j * TN + i] = new VertexPositionColorNormal(new Vector3(x, h, z), TerrainFn.ColorAt(x, z, h, n.Y, slag, pad), n);
+            mats[j * TN + i] = TerrainFn.MatAt(x, z, n.Y, slag, pad);
             minY = MathF.Min(minY, h);
             maxY = MathF.Max(maxY, h);
         }
-        var idx = new short[(TN - 1) * (TN - 1) * 6];
-        int k = 0;
+        // Expanded to a triangle list grouped by material (each triangle takes its vertices' majority material).
+        var ter = new MeshBuilder();
+        void T(int a, int b, int c)
+        {
+            byte ma = mats[a], mb = mats[b], mc = mats[c];
+            ter.Mat = mb == mc ? mb : ma;
+            ter.TriSmooth(v[a].Position, v[a].Normal, v[a].Color, v[b].Position, v[b].Normal, v[b].Color, v[c].Position, v[c].Normal, v[c].Color);
+        }
         for (int j = 0; j < TN - 1; j++)
         for (int i = 0; i < TN - 1; i++)
         {
             int a = j * TN + i, b = a + 1, c = a + TN, e = c + 1;
-            idx[k++] = (short)a; idx[k++] = (short)c; idx[k++] = (short)b;
-            idx[k++] = (short)b; idx[k++] = (short)c; idx[k++] = (short)e;
+            T(a, c, b);
+            T(b, c, e);
         }
-        d.TerrainV = v;
-        d.TerrainI = idx;
+        d.Terrain = ter.Build();
         d.MinY = minY;
         d.MaxY = maxY;
 
@@ -191,6 +219,13 @@ public static class WorldGen
     static void DrawBlock(MeshBuilder b, in Block k, Color side, Color sideTop, Color top, bool hazardRamp = false, bool bottom = false)
     {
         b.Xf = Matrix.Identity;
+        if (k.Ramp == 0 && b.Round > 0f)
+        {
+            // Rounded edges (bevel scales with the block, capped by the builder's Round).
+            float r = MathF.Min(b.Round, 0.06f * MathF.Max(k.MaxX - k.MinX, k.MaxZ - k.MinZ) + 0.05f);
+            b.RoundBox(new(k.MinX, k.Bottom, k.MinZ), new(k.MaxX, k.TopA, k.MaxZ), r, side, top, Under, sideTop);
+            return;
+        }
         float x0 = k.MinX, x1 = k.MaxX, z0 = k.MinZ, z1 = k.MaxZ, yb = k.Bottom;
         float t00 = k.TopAt(x0, z0), t10 = k.TopAt(x1, z0), t11 = k.TopAt(x1, z1), t01 = k.TopAt(x0, z1);
 
@@ -656,6 +691,7 @@ public static class WorldGen
             if (roll > density) continue;
             if (x * x + z * z < 36f || Vector2.DistanceSquared(new(x, z), gate) < 14f * 14f) continue;
             if (InsideBlocks(blocks, x, z, 1f)) continue;
+            if (TerrainFn.StreetKind(x, z) > 0 && R(rng) < 0.8f) continue; // keep streets mostly clear: they're the horde's lanes
             TerrainFn.Sample(x, z, out float h, out float slag, out float pad);
             float steep = MathF.Abs(TerrainFn.Height(x + 1, z) - TerrainFn.Height(x - 1, z)) + MathF.Abs(TerrainFn.Height(x, z + 1) - TerrainFn.Height(x, z - 1));
             if (steep > 1.4f || slag > 0.25f) continue;

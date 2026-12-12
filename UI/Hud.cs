@@ -28,7 +28,8 @@ public sealed class Hud
     readonly Texture2D _px;
     readonly PixelFont _font;
 
-    static readonly Color Frame = new(150, 22, 18), Panel = new(18, 6, 6, 215), Yellow = new(255, 214, 60), Red = new(215, 28, 20);
+    // Muted frame (dark bronze-maroon) and a slightly softer red/yellow, so the HUD reads without glaring.
+    static readonly Color Frame = new(112, 58, 48), Panel = new(14, 10, 14, 200), Yellow = new(240, 202, 96), Red = new(200, 44, 36);
 
     static readonly string[] Face =
     {
@@ -201,10 +202,12 @@ public sealed class Hud
                 _font.DrawCentered(sb, "CLICK TO FIGHT", w / 2, h / 2 + 12 * s, s * 2, Yellow);
             if (info.RunTime < 10f)
             {
+                // Controls hint near the top, under the tank banner (not over the action or the weapon bar), fading out over the last 2 s.
+                float a = MathHelper.Clamp((10f - info.RunTime) / 2f, 0f, 1f);
                 _font.DrawCentered(sb, info.Gamepad
                         ? "LS MOVE  RS AIM  RT ATTACK  DPAD WEAPON  A JUMP  B DASH  START PAUSE"
-                        : "WASD MOVE  MOUSE AIM  LMB ATTACK  1-9 / WHEEL WEAPON  SPACE JUMP  SHIFT DASH  Z X ZOOM",
-                    w / 2, h / 2 + 40 * s, Math.Max(1, s - 1), new Color(255, 255, 255, 200));
+                        : "WASD MOVE  MOUSE LOOK  LMB ATTACK  1-9 / WHEEL WEAPON  SPACE JUMP  SHIFT DASH",
+                    w / 2, 30 * s, Math.Max(1, s - 1), new Color(230, 224, 220) * (0.75f * a));
             }
         }
         else if (info.State == GameState.Paused)
