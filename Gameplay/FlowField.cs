@@ -13,7 +13,7 @@ public sealed class FlowField
 {
     public const int N = 112;
     public const float Cell = 2f;
-    const float MaxRise = 1.6f;
+    const float MaxRise = Tuning.FlowMaxRise;
 
     readonly float[] _h = new float[N * N];
     readonly byte[] _f = new byte[N * N];
@@ -26,7 +26,7 @@ public sealed class FlowField
 
     public void Invalidate() => _lastVersion = -1;
 
-    public void Update(World w, Vector3 target)
+    public void Update(IPathGrid w, Vector3 target)
     {
         int px = CellOf(target.X), pz = CellOf(target.Z);
         if (px == _lastPx && pz == _lastPz && w.Version == _lastVersion) return;

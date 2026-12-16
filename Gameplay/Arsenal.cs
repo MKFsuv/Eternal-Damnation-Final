@@ -11,13 +11,25 @@ namespace Eternal_Damnation_Final;
 /// </summary>
 public sealed class Arsenal
 {
-    public const int Count = 9;
+    public const int Count = 13;
     public const int Rifle = 0, Sword = 1, Fists = 2, Chainsaw = 3, Mower = 4, Fireball = 5, Lightning = 6, Void = 7, Shield = 8;
-    public static readonly string[] Names = { "RIFLE", "SWORD", "FISTS", "CHAINSAW", "LAWN MOWER", "FIREBALL", "LIGHTNING", "VOID BLAST", "SHIELD" };
-    public static readonly string[] Labels = { "RF", "SW", "FS", "CS", "LM", "FB", "LT", "VB", "SH" };
-    public static readonly float[] Cooldown = { 0f, 0f, 0f, 0f, 0f, 1.1f, 0.9f, 5f, 12f };
+    // Owner decision: explosives live in a second bank (Q swaps banks; 1–4 pick inside it). No cooldowns: fire rate only.
+    public const int Rocket = 9, Grenade = 10, Sticky = 11, Mine = 12;
+    public static readonly string[] Names = { "RIFLE", "SWORD", "FISTS", "CHAINSAW", "LAWN MOWER", "FIREBALL", "LIGHTNING", "VOID BLAST", "SHIELD",
+                                              "ROCKET LAUNCHER", "GRENADES", "STICKY BOMBS", "MINES" };
+    public static readonly string[] Labels = { "RF", "SW", "FS", "CS", "LM", "FB", "LT", "VB", "SH", "RL", "GR", "SB", "MN" };
+    public static readonly float[] Cooldown = { 0f, 0f, 0f, 0f, 0f, 1.1f, 0.9f, 5f, 12f, 0f, 0f, 0f, 0f };
     public const float ShieldRadius = 3.4f, ShieldDuration = 4.5f;
-    public static bool IsSpellSlot(int w) => w >= Fireball;
+    public static bool IsSpellSlot(int w) => w >= Fireball && w <= Shield;
+    public static bool IsExplosive(int w) => w >= Rocket;
+    public static int BankOf(int w) => w >= Rocket ? 1 : 0;
+    public static int BankFirst(int bank) => bank == 0 ? Rifle : Rocket;
+    public static int BankSize(int bank) => bank == 0 ? 9 : 4;
+    // Time between shots/throws (a fire rate, not a cooldown bar).
+    const float RocketRefire = 0.6f, ThrowRefire = 0.35f, MineRefire = 0.45f;
+
+    public int Bank => BankOf(Equipped);
+    readonly int[] _lastInBank = { Rifle, Rocket };
 
     public int Equipped;
     public readonly float[] Cd = new float[Count];
@@ -49,6 +61,7 @@ public sealed class Arsenal
     public void Reset()
     {
         Equipped = Rifle;
+        _lastInBank[0] = Rifle; _lastInBank[1] = Rocket;
         Array.Clear(Cd);
         ShieldTime = 0f;
         _attackCd = _tick = 0f;
@@ -63,6 +76,7 @@ public sealed class Arsenal
     {
         if (w == Equipped) return;
         Equipped = w;
+        _lastInBank[BankOf(w)] = w;
         _attackCd = 0.12f; // brief draw time
         _combo = 0;
         _sfx.Click();
@@ -74,8 +88,14 @@ public sealed class Arsenal
         _attackCd -= dt;
         ShieldTime = MathF.Max(0f, ShieldTime - dt);
 
-        if (input.WeaponSelect >= 0) Equip(input.WeaponSelect);
-        if (input.WeaponCycle != 0) Equip((Equipped + input.WeaponCycle + Count) % Count);
+        if (input.BankSwap) Equip(_lastInBank[1 - Bank]);
+        if (input.WeaponAbsolute >= 0) Equip(Math.Clamp(input.WeaponAbsolute, 0, Count - 1)); // dev bot
+        if (input.WeaponSelect >= 0 && input.WeaponSelect < BankSize(Bank)) Equip(BankFirst(Bank) + input.WeaponSelect);
+        if (input.WeaponCycle != 0)
+        {
+            int first = BankFirst(Bank), n = BankSize(Bank);
+            Equip(first + ((Equipped - first + input.WeaponCycle) % n + n) % n);
+        }
 
         _p.Weapon = Equipped;
         _p.SpeedMul = 1f;
@@ -98,6 +118,8 @@ public sealed class Arsenal
             case Fists: if (held && _attackCd <= 0f) ThrowPunch(); break;
             case Chainsaw: if (held) RunChainsaw(dt); break;
             case Mower: if (held) RunMower(dt); break;
+            case Rocket: if (held && _attackCd <= 0f) FireRocket(); break;
+            case Grenade: case Sticky: case Mine: if (held && _attackCd <= 0f) Throw(Equipped); break;
             default: if (held && Cd[Equipped] <= 0f) Cast(Equipped); break;
         }
         _sfx.Engines(Equipped == Chainsaw && held, Equipped == Mower && held, Cutting);
@@ -134,6 +156,45 @@ public sealed class Arsenal
         _p.OnShot();
         _sfx.Shot();
         _fx.AddShake(0.05f);
+    }
+
+    // ---------------------------------------------------------------- explosives (second bank)
+
+    /// <summary>World point under the crosshair (enemy or surface), for free-aimed explosives.</summary>
+    Vector3 CrosshairPoint(float range)
+    {
+        float tMin = _cam.Boom;
+        float t = _world.Raycast(_cam.Position, _cam.Forward, tMin, range);
+        if (_horde.Raycast(_cam.Position, _cam.Forward, tMin, t, out float te, out _, out _)) t = te;
+        return _cam.Position + _cam.Forward * t;
+    }
+
+    void FireRocket()
+    {
+        _attackCd = RocketRefire;
+        Vector3 from = _p.MuzzleWorld;
+        Vector3 dir = Vector3.Normalize(CrosshairPoint(140f) - from);
+        _proj.PlayerRocket(from + dir * 0.2f, dir);
+        _p.OnShot();
+        _fx.Burst(from, Orange, 6, 3f);
+        _fx.AddShake(0.12f);
+        _sfx.Shot();
+    }
+
+    void Throw(int w)
+    {
+        _attackCd = w == Mine ? MineRefire : ThrowRefire;
+        _p.StartAttack(0.3f, 0); // throwing motion
+        Vector3 hand = _p.RightHandWorld;
+        Vector3 inherit = new(_p.Vel.X * 0.5f, 0f, _p.Vel.Z * 0.5f);
+        Vector3 f = _cam.Forward;
+        switch (w)
+        {
+            case Grenade: _proj.PlayerGrenade(hand, f * 20f + Vector3.Up * 4f + inherit); break;
+            case Sticky: _proj.PlayerSticky(hand, f * 23f + Vector3.Up * 3f + inherit); break;
+            default: _proj.PlayerMine(hand, f * 8f + Vector3.Up * 3f + inherit); break; // short lob in front
+        }
+        _sfx.Swish();
     }
 
     // ---------------------------------------------------------------- melee (soft auto-aim)

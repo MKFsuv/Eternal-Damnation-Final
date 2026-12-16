@@ -57,6 +57,7 @@ namespace Eternal_Damnation_Final
         readonly int _botTanks = 2;     // --tanks N: Mech Tanks kept alive around the bot
         readonly bool _botClean;        // --clean: no drones/hunters/glitchers, bot aims at the nearest tank (armour test)
         readonly bool _viewer;          // --viewer: model viewer — no enemies, close orbit camera, weapons cycle
+        GameState? _botShow;            // --show title|won|dead|paused: after 2 s of bot play, switch to that screen (for screenshots)
         Vector3 _viewerHome;
         int _botTankKills, _botLastStage = -1;
         int _shotN, _botFrames, _gcStart;
@@ -87,11 +88,12 @@ namespace Eternal_Damnation_Final
                 if (args[i] == "--bot") _bot = true;
                 else if (args[i] == "--shots" && i + 1 < args.Length) _shotDir = args[++i];
                 else if (args[i] == "--secs" && i + 1 < args.Length && float.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var s)) _botSecs = s;
-                else if (args[i] == "--weapon" && i + 1 < args.Length && int.TryParse(args[++i], out var wpn)) _botWeapon = Math.Clamp(wpn - 1, 0, 8);
+                else if (args[i] == "--weapon" && i + 1 < args.Length && int.TryParse(args[++i], out var wpn)) _botWeapon = Math.Clamp(wpn - 1, 0, Arsenal.Count - 1);
                 else if (args[i] == "--still") _botStill = true;
                 else if (args[i] == "--clean") _botClean = true;
                 else if (args[i] == "--viewer") { _viewer = true; _bot = true; }
                 else if (args[i] == "--tanks" && i + 1 < args.Length && int.TryParse(args[++i], out var nt)) _botTanks = Math.Clamp(nt, 0, Tanks.Max);
+                else if (args[i] == "--show" && i + 1 < args.Length && Enum.TryParse<GameState>(args[++i], true, out var gs)) _botShow = gs;
             }
         }
 
@@ -106,7 +108,9 @@ namespace Eternal_Damnation_Final
             _in.Dash = !_botStill && ((int)(_botT * 10f) % 25) == 0;
             _in.Jump = !_botStill && ((int)(_botT * 10f) % 12) == 0;
             _in.Pause = _in.Restart = _in.Quit = false;
-            _in.WeaponSelect = _botWeapon >= 0 ? _botWeapon : ((int)(_botT / 2.5f)) % Arsenal.Count; // cycle all 9 weapons
+            _in.WeaponSelect = -1;
+            _in.BankSwap = false;
+            _in.WeaponAbsolute = _botWeapon >= 0 ? _botWeapon : ((int)(_botT / 2.5f)) % Arsenal.Count; // cycle every weapon, both banks
             _in.WeaponCycle = 0;
             _player.Hp = Player.MaxHp; // god mode for measurement
             if (_viewer)
@@ -242,11 +246,42 @@ namespace Eternal_Damnation_Final
             _models = new Models();
             _fx = new Feedback(_rng) { World = _world };
             _sfx = new Sfx();
-            _hud = new Hud(_px, new PixelFont(_px));
+            _hud = new Hud(_px, new PixelFont(_px)) { Art = LoadArt() };
             _horde.Init(_world, _fx, _sfx);
             _arsenal.Init(_player, _cam, _horde, _world, _proj, _fx, _sfx, _gun, _rng);
 
             Restart();
+            if (!_bot && !_viewer) SetState(GameState.Title); // real players start on the title screen
+        }
+
+        /// <summary>Loads the five AI-made images (Assets/ui, copied next to the exe). A missing file just leaves that image out.</summary>
+        HudArt LoadArt()
+        {
+            Texture2D Load(string name)
+            {
+                string p = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "ui", name);
+                return System.IO.File.Exists(p) ? Texture2D.FromFile(GraphicsDevice, p) : null;
+            }
+            // The logo crop sits on a near-black square: turn dark pixels transparent (premultiplied) so it floats over the scene.
+            Texture2D KeyOutBlack(Texture2D t)
+            {
+                if (t == null) return null;
+                var px = new Color[t.Width * t.Height];
+                t.GetData(px);
+                for (int i = 0; i < px.Length; i++)
+                {
+                    var c = px[i];
+                    int a = Math.Clamp((Math.Max(c.R, Math.Max(c.G, c.B)) - 28) * 255 / 70, 0, 255);
+                    px[i] = new Color(c.R * a / 255, c.G * a / 255, c.B * a / 255, a);
+                }
+                t.SetData(px);
+                return t;
+            }
+            return new HudArt
+            {
+                Logo = KeyOutBlack(Load("title_logo.png")), Scene = Load("title_scene.png"), Death = Load("death_landscape.png"),
+                Pause = Load("pause_landscape.png"), Medkit = Load("hp_medkit.png"),
+            };
         }
 
         void Restart()
@@ -283,6 +318,12 @@ namespace Eternal_Damnation_Final
             float dt = MathF.Min((float)gameTime.ElapsedGameTime.TotalSeconds, 1f / 20f);
             _in.Update(this, dt);
             if (_bot) BotInput(dt);
+            if (_bot && _botShow is GameState show && _botT >= 2f && _state == GameState.Playing)
+            {
+                if (show == GameState.Dead) { _player.Hp = 0; Die(); }
+                else SetState(show);
+            }
+            if (_botShow != null && _state != GameState.Playing) _in.Restart = _in.Click = _in.Pause = false; // hold the screen
             _sfx.BeginFrame();
             _sfx.SetListener(_cam.Position, _cam.Right);
             _stateTime += dt;
@@ -306,6 +347,19 @@ namespace Eternal_Damnation_Final
                     _cam.Update(dt, _in, _player, _fx.Trauma, aspect, _rng, false);
                     _player.UpdateViewModel(_cam);
                     if (_viewer) _cam.Inspect(_world, _player.Pos + new Vector3(0, 1.25f, 0), _botT * 0.5f, 3.6f, 0.35f);
+                    break;
+
+                case GameState.Title:
+                    if (_in.AnyConfirm || _in.Click) { Restart(); break; }
+                    _cam.Update(0f, _in, _player, 0f, aspect, _rng, false);
+                    _player.UpdateViewModel(_cam);
+                    break;
+
+                case GameState.Won:
+                    _fx.UpdateRealtime(dt);
+                    _sfx.Engines(false, false, false);
+                    _cam.Update(0f, _in, _player, 0f, aspect, _rng, false);
+                    if (_stateTime > 1f && (_in.Restart || _in.AnyConfirm)) Restart();
                     break;
 
                 case GameState.Paused:
@@ -382,6 +436,7 @@ namespace Eternal_Damnation_Final
             if (_player.Hp <= 0f && !_player.Dead) Die();
 
             if (!_botClean && !_viewer) _spawner.Update(dt, _runTime, _horde, _player, _flow, _rng);
+            if (!_bot && !_viewer && !_player.Dead && _runTime >= Tuning.SurviveSeconds) { SetState(GameState.Won); _sfx.Engines(false, false, false); }
             _fx.Update(dt, _cam.Position);
 
             float tMin = _cam.Boom * 0.9f;
@@ -417,7 +472,7 @@ namespace Eternal_Damnation_Final
             _fires.Draw(_r.Glow, _models, _time);
             _fx.Draw(_r.Lit, _r.Glow, _models);
             _gun.Draw(_r.Glow, _models);
-            _proj.Draw(_r.Glow, _models, _time);
+            _proj.Draw(_r.Lit, _r.Glow, _models, _time);
             _arsenal.Draw(_r.Glow, _models, _time);
             int verts = _r.Lit.Count + _r.Glow.Count + _world.VisibleVerts;
             _r.FlushLit();

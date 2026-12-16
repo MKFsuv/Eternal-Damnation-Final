@@ -257,6 +257,12 @@ public sealed class Player
                 armL = -0.85f + jitter * 0.5f;
                 lean += 0.12f;
                 break;
+            case Arsenal.Rocket:
+                armR = -MathHelper.PiOver2 + cam.Pitch * 0.6f - Recoil * 0.2f; // launcher levelled at the crosshair
+                break;
+            case Arsenal.Grenade: case Arsenal.Sticky: case Arsenal.Mine:
+                armR = attacking ? MathHelper.Lerp(-2.6f, -0.6f, Step4(at)) : -0.9f; // overarm throw
+                break;
             default: // spells: casting hand forward
                 armR = MathF.Max(armR, -0.7f);
                 armL = CastT < 0.3f ? -1.6f : -0.55f;
@@ -283,6 +289,33 @@ public sealed class Player
         _mower = Matrix.CreateTranslation(Models.MowerOffset + new Vector3(0, MathF.Abs(jitter) * 0.6f, 0)) * root;
         MuzzleWorld = Vector3.Transform(Models.MuzzleLocal, _armR);
         HandWorld = Vector3.Transform(new Vector3(0, -0.72f, 0.05f), _armL);
+        RightHandWorld = Vector3.Transform(HandLocal, _armR);
+    }
+
+    /// <summary>Where a held grenade / sticky bomb / mine sits in right-arm space.</summary>
+    static readonly Vector3 HandLocal = new(0, -0.8f, 0.12f);
+    /// <summary>The right hand (throws leave from here).</summary>
+    public Vector3 RightHandWorld;
+
+    /// <summary>Held throwable in the right hand, hidden right after the release.</summary>
+    void DrawHeld(DynamicBatch lit, DynamicBatch glow, Models m, in Matrix arm, float scale, float time)
+    {
+        bool released = AttackT < AttackDur && AttackT / AttackDur > 0.35f;
+        if (released) return;
+        Matrix w = Matrix.CreateScale(scale) * Matrix.CreateTranslation(HandLocal) * arm;
+        switch (Weapon)
+        {
+            case Arsenal.Grenade: lit.Add(m.Grenade, ref w, Color.White); break;
+            case Arsenal.Sticky:
+                lit.Add(m.Sticky, ref w, Color.White);
+                if (MathF.Sin(time * 4f) > 0f) glow.Add(m.StickyLight, ref w, Color.White);
+                break;
+            case Arsenal.Mine:
+                Matrix mw = Matrix.CreateRotationX(MathHelper.PiOver2) * w; // held flat against the palm
+                lit.Add(m.Mine, ref mw, Color.White);
+                glow.Add(m.MineLight, ref mw, new Color(255, 200, 80));
+                break;
+        }
     }
 
     /// <summary>World position of the mower deck centre (for damage).</summary>
@@ -363,6 +396,21 @@ public sealed class Player
                 rp = -0.15f + jitter; ry = 0.04f;
                 lp = -0.15f + jitter; ly = -0.06f; lr = -0.6f;
                 break;
+            case Arsenal.Rocket:
+                // Launcher on the right, levelled down the view; kicks back on each shot.
+                rp = 0.14f; ry = 0.1f; sr.X -= 0.02f;
+                sr.Z += Recoil * 0.09f; rp += Recoil * 0.1f;
+                break;
+            case Arsenal.Grenade: case Arsenal.Sticky: case Arsenal.Mine:
+                // Held up in the right hand; an overarm throw drops it forward.
+                rp = 0.45f; ry = 0.18f; rr = 0.3f;
+                if (attacking)
+                {
+                    float q = Step4(at);
+                    rp = MathHelper.Lerp(1.3f, -0.3f, q);
+                    sr.Z += 0.08f * (1f - q) - 0.1f * q;
+                }
+                break;
             default: // spells: the left (shield) hand thrusts forward to cast
                 rp = 0.1f; ry = 0.05f;
                 bool casting = CastT < 0.3f;
@@ -374,6 +422,7 @@ public sealed class Player
         _vmL = VmArm(sl, lp, ly, lr, camWorld);
         MuzzleWorld = Vector3.Transform(Models.MuzzleLocal, _vmR);
         HandWorld = Vector3.Transform(new Vector3(0, -0.85f, 0.05f), _vmL);
+        RightHandWorld = Vector3.Transform(HandLocal, _vmR);
     }
 
     /// <summary>Draws the first-person hands + weapon (call between Renderer3D.BeginViewModel and its flush).</summary>
@@ -394,6 +443,8 @@ public sealed class Player
                 break;
             case Arsenal.Chainsaw: lit.Add(m.Chainsaw, ref _vmR, Color.White); break;
             case Arsenal.Mower: case Arsenal.Fists: break;
+            case Arsenal.Rocket: lit.Add(m.Launcher, ref _vmR, Color.White); break;
+            case Arsenal.Grenade: case Arsenal.Sticky: case Arsenal.Mine: DrawHeld(lit, glow, m, _vmR, 1.8f, time); break;
             default:
             {
                 Color c = SpellColor(Weapon);
@@ -446,6 +497,8 @@ public sealed class Player
             case Arsenal.Chainsaw: lit.Add(m.Chainsaw, ref _armR, Color.White); break;
             case Arsenal.Mower: lit.Add(m.Mower, ref _mower, Color.White); break;
             case Arsenal.Fists: break;
+            case Arsenal.Rocket: lit.Add(m.Launcher, ref _armR, Color.White); break;
+            case Arsenal.Grenade: case Arsenal.Sticky: case Arsenal.Mine: DrawHeld(lit, glow, m, _armR, 1f, time); break;
             default:
             {
                 Color c = Weapon switch

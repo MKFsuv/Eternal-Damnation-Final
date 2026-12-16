@@ -30,6 +30,9 @@ public sealed class Models
 
     // Step 3: melee weapons (arm space, along -Y like the rifle) and the mower (its own ground-space origin).
     public CpuMesh Sword, Chainsaw, Mower;
+    // Explosives (second weapon bank): launcher in arm space (along -Y like the rifle); rocket +Z forward;
+    // grenade / sticky bomb / mine centred on their origin; *Light = small glow parts (blinking LEDs).
+    public CpuMesh Launcher, Rocket, Grenade, Sticky, StickyLight, Mine, MineLight;
     // Step 3: Hunter-Killer (2 walk frames + glow parts) and Logic Glitcher (shell + glow core + ring).
     public CpuMesh HunterA, HunterB, HunterEye, HunterMuzzle;
     public CpuMesh GlitchShell, GlitchCore, Ring, Sphere;
@@ -125,6 +128,7 @@ public sealed class Models
 
         b.Auto = KnightMat; b.TileScale = 0.3f; b.Round = 0.025f; b.BeamSides = 8;
         BuildWeapons(b);
+        BuildExplosives(b);
         b.Auto = null; b.Mat = Mat.Metal; b.TileScale = 0.45f; b.Round = 0.07f;
         BuildHunter(b);
         b.Mat = Mat.Shell; b.TileScale = 0.3f; b.Round = 0f; b.BeamSides = 6;
@@ -449,6 +453,63 @@ public sealed class Models
         TankLights = b.Build();
         b.Octahedron(Vector3.Zero, new(0.5f, 0.42f, 0.5f), Color.White);
         TankCore = b.Build();
+    }
+
+    void BuildExplosives(MeshBuilder b)
+    {
+        Color olive = new(84, 92, 52), oliveDark = new(54, 60, 34), dark = new(36, 36, 42), brass = new(176, 140, 64),
+              hazard = new(214, 170, 40), red = new(150, 30, 26);
+        b.BeamSides = 12;
+
+        // Rocket launcher: fat tube over the forearm, flared exhaust behind the hand, grip, sight, hazard band.
+        b.Beam(new(0, -0.2f, 0.1f), new(0, -1.62f, 0.1f), 0.13f, olive, oliveDark);
+        b.Beam(new(0, -1.5f, 0.1f), new(0, -1.66f, 0.1f), 0.155f, dark);                 // muzzle ring
+        b.Beam(new(0, -0.05f, 0.1f), new(0, -0.24f, 0.1f), 0.17f, dark);                 // exhaust bell
+        b.Beam(new(0, -1.0f, 0.1f), new(0, -1.08f, 0.1f), 0.14f, hazard);                // warning band
+        b.Box(new(-0.04f, -0.86f, -0.1f), new(0.04f, -0.66f, 0.0f), dark);              // grip
+        b.Box(new(-0.035f, -1.2f, 0.22f), new(0.035f, -0.95f, 0.3f), dark);              // sight rail
+        b.Box(new(-0.05f, -1.0f, 0.3f), new(0.05f, -0.94f, 0.38f), brass);
+        Launcher = b.Build();
+
+        // Rocket: body, warhead, four tail fins (+Z forward).
+        b.Beam(new(0, 0, -0.32f), new(0, 0, 0.22f), 0.065f, olive, oliveDark);
+        b.Beam(new(0, 0, 0.18f), new(0, 0, 0.24f), 0.075f, hazard);
+        Spike(b, new(0, 0, 0.22f), Vector3.UnitZ, 0.07f, 0.2f, red, dark);
+        for (int i = 0; i < 4; i++)
+        {
+            b.Xf = Matrix.CreateRotationZ(i * MathHelper.PiOver2);
+            b.Box(new(-0.012f, 0.05f, -0.34f), new(0.012f, 0.16f, -0.18f), dark);
+            b.Xf = Matrix.Identity;
+        }
+        Rocket = b.Build();
+
+        // Frag grenade: ribbed egg, fuse cap and lever.
+        b.Ellipsoid(Vector3.Zero, new(0.1f, 0.125f, 0.1f), 10, 6, olive, oliveDark);
+        b.Beam(new(0, 0.11f, 0), new(0, 0.17f, 0), 0.035f, brass);
+        b.Box(new(0.02f, 0.06f, -0.02f), new(0.05f, 0.17f, 0.02f), dark);                 // lever
+        Grenade = b.Build();
+
+        // Sticky bomb: charge block with straps and a blinking light.
+        b.Box(new(-0.13f, -0.06f, -0.09f), new(0.13f, 0.06f, 0.09f), dark, new Color(60, 60, 68), dark);
+        b.Box(new(-0.135f, -0.065f, -0.03f), new(0.135f, 0.065f, 0.03f), hazard);
+        b.Beam(new(-0.1f, 0.06f, 0.05f), new(0.08f, 0.1f, -0.04f), 0.008f, red);         // wires
+        Sticky = b.Build();
+        b.Mat = Mat.None;
+        var auto = b.Auto; b.Auto = null;
+        b.Octahedron(new(0.08f, 0.075f, 0.0f), new(0.03f), new Color(255, 50, 30));
+        StickyLight = b.Build();
+        b.Auto = auto;
+
+        // Land mine: flat drum with a pressure plate and a light.
+        b.Cylinder(new(0, 0, 0), 0.32f, 0.08f, 16, dark, new Color(70, 72, 60));
+        b.Cylinder(new(0, 0.08f, 0), 0.17f, 0.04f, 12, oliveDark, olive);
+        b.Cylinder(new(0, 0.12f, 0), 0.05f, 0.02f, 8, brass);
+        Mine = b.Build();
+        b.Auto = null; b.Mat = Mat.None;
+        b.Octahedron(new(0.22f, 0.09f, 0), new(0.035f), new Color(255, 60, 30));
+        MineLight = b.Build();
+        b.Auto = auto;
+        b.BeamSides = 8;
     }
 
     void BuildWeapons(MeshBuilder b)

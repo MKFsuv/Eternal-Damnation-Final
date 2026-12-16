@@ -12,7 +12,7 @@ namespace Eternal_Damnation_Final;
 /// the main thread (max 2 per frame); far chunks are disposed. Also owns every spatial query gameplay needs:
 /// ground height (multi-level: terrain + platforms/bridges), movement with slide + push-out, ceilings and raycasts.
 /// </summary>
-public sealed class World
+public sealed class World : IPathGrid
 {
     public const float Step = 0.6f;
     const int LoadRadius = 2, KeepRadius = 3;

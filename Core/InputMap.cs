@@ -18,7 +18,9 @@ public sealed class InputMap
     public Vector2 Move;   // x = strafe right, y = forward
     public Vector2 Look;   // radians this frame: x = yaw right, y = pitch down
     public bool Fire, Jump, Dash, Pause, Fullscreen, Debug, Restart, Quit, Click, MacQuit;
-    public int WeaponSelect = -1, WeaponCycle;          // 1–9 keys / wheel / d-pad left-right
+    public int WeaponSelect = -1, WeaponCycle;          // 1–9 keys / wheel / d-pad left-right (inside the current bank)
+    public bool BankSwap;                                // Q / Y: swap between the weapon bank and the explosives bank
+    public int WeaponAbsolute = -1;                      // dev bot only: pick any weapon by index
     public bool DevTime, DevHunter, DevGlitcher, DevTank; // F5 / F6 / F7 / F8 (only honoured with the F3 overlay on)
     public bool Captured { get; private set; }
     public bool GamepadActive { get; private set; }
@@ -78,6 +80,8 @@ public sealed class InputMap
         }
         // Weapon switching: number keys, mouse wheel, d-pad left/right.
         WeaponSelect = -1;
+        WeaponAbsolute = -1;
+        BankSwap = KP(Keys.Q) || BP(Buttons.Y);
         for (int i = 0; i < 9; i++)
             if (KP(Keys.D1 + i) || KP(Keys.NumPad1 + i)) WeaponSelect = i;
         int wheel = _m.ScrollWheelValue - _pm.ScrollWheelValue;

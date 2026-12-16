@@ -1,0 +1,283 @@
+<!doctype html><html><head><meta charset="utf-8"><title>ETERNAL DAMNATION · W14 Report</title><style>
+@page { size: A4; margin: 16mm 14mm; }
+body { font-family: "Segoe UI", Arial, sans-serif; font-size: 10.5pt; color: #1d1b1f; line-height: 1.4; }
+h1 { font-size: 22pt; margin: 0 0 4px; color: #7a0f0f; } h2 { font-size: 14pt; color: #7a0f0f; border-bottom: 2px solid #7a0f0f; padding-bottom: 2px; margin-top: 22px; page-break-after: avoid; }
+h3 { font-size: 11.5pt; margin: 14px 0 4px; }
+.sub { color: #555; margin-bottom: 14px; }
+table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 9pt; page-break-inside: auto; }
+th, td { border: 1px solid #bbb; padding: 4px 6px; vertical-align: top; text-align: left; } th { background: #f1e4e4; }
+tr { page-break-inside: avoid; }
+pre.prompt { white-space: pre-wrap; font-family: Consolas, monospace; font-size: 8.5pt; background: #f6f6f6; border-left: 3px solid #7a0f0f; padding: 4px 6px; margin: 0; }
+.appendix pre.prompt { font-size: 8pt; }
+figure { margin: 6px 0; display: inline-block; vertical-align: top; } figcaption { font-size: 8.5pt; color: #555; }
+.grid img { border: 1px solid #ccc; }
+.note { background: #fff6e0; border: 1px solid #e0c070; padding: 6px 8px; font-size: 9.5pt; }
+.pb { page-break-before: always; }
+code { font-family: Consolas, monospace; }
+</style></head><body>
+<h1>ETERNAL DAMNATION</h1>
+<div class="sub">W14 final delivery · report on how the game was built with AI · 16 December 2026</div>
+
+<h2>1. The game and the starting point</h2>
+<p><b>Starting point:</b> my own game (from my game briefing, Appendix A). A third-person horde-survival shooter in an N64 style: you fight hordes of evil-AI machines in an endless wasteland. Built in C# with MonoGame (.NET 9), Windows first, macOS planned.</p>
+<p><b>Slice scope:</b> a survival game loop. You move, jump, dash and switch between 9 weapons while Swarm Drones, Hunter-Killers, Logic Glitchers and Mech Tanks attack. Your HP reaching 0 shows a death screen with kills and time, and R restarts.</p>
+<p><b>Tools:</b> coding agent = Claude Code desktop app, Claude Opus 5.5, in Plan mode for the first prompt and Act mode afterwards. Images = ChatGPT image generation (model name not shown by the tool).</p>
+<p><b>Agent-built system:</b> Swarm Drone pathing (<code>Gameplay/FlowField.cs</code>, <code>Gameplay/Drones.cs</code>). <b>Agent type: goal-based</b>: every drone picks its move from a shared flow field that leads to its goal, the player, around walls and up ramps.</p>
+<figure><img src="../current-build.png" style="width:100%"><figcaption>The build as of 11 December: one bot capture per weapon.</figcaption></figure>
+
+<h2>2. Status against the assignment</h2>
+<div class="note">Honest status at the time of writing. Items marked Missing or Partly still need work before submission.</div>
+<table><thead><tr><th>Requirement</th><th>Status</th><th>Notes</th></tr></thead><tbody><tr><td>Runs (README run steps)</td><td><b>Done (clean clone not yet checked)</b></td><td>README.md gives the run steps (<code>dotnet run</code>, .NET 9 SDK). Windows only tested.</td></tr><tr><td>Video (1–2 min, a death and a retry)</td><td><b>Missing</b></td><td>You need to record it.</td></tr><tr><td>Playable start to finish: controls, goal, win or lose, restart</td><td><b>Done</b></td><td>Title screen with the goal, survive 2:00 to win (YOU SURVIVED result screen), HP 0 loses (YOU DIED screen), R / Start restarts. Goal countdown on the HUD.</td></tr><tr><td>Five AI images in the game, one style</td><td><b>Done (style mismatch declared)</b></td><td>All 5 crops are drawn in the game: title logo and background, pause and win background, death background, HP medkit icon. Outputs 04/06 (bright) and 09/10 (dark) are two different styles; declared as a placeholder in README.</td></tr><tr><td>One system built with the agent + agent type</td><td><b>Done</b></td><td>Swarm Drone pathing: goal-based agent (every drone follows a flow field toward its goal, the player). Named in README.md.</td></tr><tr><td>A test that can fail</td><td><b>Done</b></td><td>3 xUnit tests in <code>Tests/FlowFieldTests.cs</code> drive the real FlowField. Set <code>Tuning.FlowMaxRise</code> from 1.6 to 10 and <code>CliffBlocksDrones</code> fails; back to 1.6 and all pass (checked 16 Dec).</td></tr><tr><td>AGENTS.md</td><td><b>Done</b></td><td>Game, file layout and 13 rules for the agent.</td></tr><tr><td>Image log (3 assets × 2 iterations, reasons)</td><td><b>Partly</b></td><td>Your ChatGPT log has 6 verbatim prompts and 10 outputs, but its own note says the exact prompt for each output could not be recovered.</td></tr><tr><td>Vibe coding log (5 prompts, each with a commit)</td><td><b>Partly</b></td><td>17 rows below, copied from the transcripts. Several prompts share one commit; 3 rows are not committed; one agent session's prompts are missing.</td></tr></tbody></table>
+
+<h2 class="pb">3. Vibe coding log</h2>
+<p>Every prompt I sent to the coding agent, in order, copied from the exported session transcripts (spelling unchanged). Interruptions are kept. <b>This log was compiled afterwards from the transcripts</b>, not written row by row while working, and several prompts share one commit.</p>
+<table><thead><tr><th>#</th><th>When / mode / model</th><th>Prompt (copied)</th><th>Commit and files</th><th>Check and my correction</th></tr></thead><tbody><tr><td>1</td><td>3 Dec 16:32<br>Plan mode · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">(Full brief, see Appendix A) … 
+
+use these assets and consolt me if yoy need more take it all 1 step at a time
+[3 concept-sheet images attached]</pre></td><td>Plan only (no code)</td><td>Agent asked 4 questions (where models come from, what Step 1 is, N64 look, input). I chose: models built in code, core-loop slice, modern resolution, keyboard+mouse and controller. Plan approved.</td></tr><tr><td>2</td><td>3 Dec 16:38<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">Start the production and give me updates along the way
+[Request interrupted by user]
+start making it</pre></td><td>96aa2ff Add project files (Step 1: soldier, chase camera, rifle, Swarm Drones, HUD, synth sound)</td><td>Builds with 0 warnings. Agent's own autoplay bot + screenshots found 4 bugs it then fixed: kill counter clipped, controls hint off-screen, crosshair on the player's head, drones blocking the camera. 60 FPS with 300 drones.</td></tr><tr><td>3</td><td>3 Dec 17:01<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">The next step is to scale up the graphics to look like a triple aaa, with graphics like this
+[AAA screenshot attached]</pre></td><td>none (questions only)</td><td>Agent did not just do it: it explained that AAA needs authored art and a modern renderer, and asked 4 questions. I answered: keep the N64 look but add a dense world with different terrain; stay on MonoGame; code-only models; horde size wins; AI Wasteland; full verticality.</td></tr><tr><td>4</td><td>3 Dec 17:11<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">You can keep out lighting and shadows for now
+[Request interrupted by user]
+start doing it now</pre></td><td>5a64d80 a (Step 2: endless chunked world, cliffs, ramps, platforms, bridges, flow-field pathing, camera collision, slag)</td><td>Correction: screenshots showed glow showing through fog, the camera ending up above a deck, cliffs almost never appearing (agent measured only 0.9% of ground) and too many flame pillars. All fixed and re-measured.</td></tr><tr><td>5</td><td>3 Dec 17:34<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">B
+(answers to the agent's questions: soft auto-aim; weapon switching; melee: Lawn Mower, Sword, Fists, Chainsaw; spells: Sheild buble to keep the enemys out, Fireball, Lightning, Void Blast)</pre></td><td>Committed later in eb79943 (Step 3: Hunter-Killers, Logic Glitchers, 9-slot arsenal)</td><td>Correction: the lawn mower was hidden behind the player and the shield bubble was too bright, so the agent enlarged and moved the mower and dimmed the shield. Kill test per weapon run by the bot.</td></tr><tr><td>6</td><td>3 Dec 17:57<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">A: Mech Tanks
+keep going after this
+(answers: Simple damage stages; all three attacks; Anchor at chokepoints)</pre></td><td>Committed later in eb79943 (Step 4: Mech Tanks)</td><td>Correction: smoke puffs rendered as giant black cubes blocking the view; made smaller and greyer. Armour test: rifle takes a tank through all 3 stages in 9.7 s.</td></tr><tr><td>7</td><td>7 Dec 15:50<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">move this project over to unity and keep these models and in a later step i will tell u to generate ones with unity
+blender not unity to make models
+License is active</pre></td><td>none: REJECTED / failed</td><td>The Unity port never ran. Unity kept reporting 'No valid Unity Editor license'. The agent first assumed my Hub sign-in would work; the likely cause (unverified) is the Microsoft Store version of Unity Hub. I abandoned Unity.</td></tr><tr><td>8</td><td>11 Dec 15:30<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">the unity plan isnt working show me what you still have instore for the monogame</pre></td><td>none (docs/current-build.png screenshot sheet)</td><td>Agent rebuilt the MonoGame game, ran the bot (≈58 FPS with tanks) and listed the remaining steps with what each needs from me.</td></tr><tr><td>9</td><td>11 Dec 15:32<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">remove blender models ffrom the plan</pre></td><td>none (plan change)</td><td>Plan updated.</td></tr><tr><td>10</td><td>11 Dec 15:34<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">here is a new mock model for the player, also there should not be split screen
+[knight mock image attached]
+[Request interrupted by user]
+write me up the plan in plain text</pre></td><td>none (plan text)</td><td>I interrupted the build and asked for the plan in plain text first.</td></tr><tr><td>11</td><td>11 Dec 15:40<br>Act · Claude Code desktop app, Claude Opus 5.5 (new session 'Knight player model')</td><td><pre class="prompt">(the plan text from row 10 pasted back, see Appendix B)</pre></td><td>eb79943 Add steps 3-5 (knight player model)</td><td>Knight built in code: horned helm, glowing visor, pauldrons, cape, shield, serrated sword. Model-viewer bot mode added to check it.</td></tr><tr><td>12</td><td>11 Dec 15:50<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">Commit the working tree changes with a sensible message.
+Yes, ignore it</pre></td><td>eb79943 (the commit itself)</td><td>Steps 3–5 committed together, so these prompts do not have one commit each.</td></tr><tr><td>13</td><td>11 Dec 15:58<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">I dont like the graphics could your revamp them to look more pleasing and less hard on the eyes
+brighter and make the textures more detailed to fit newer graphics
+The graphics are still too basic make them so there are curves and buildings that you run between and also it needs to be first person
+Yes, build the city</pre></td><td>30f67ef Graphics overhaul: dusk palette, procedural textures, first person, ruined city, curves</td><td>Rejected the first two looks myself (too harsh, then too basic). The city was built by a second agent session ('Finish ruined industrial city') whose own prompts could not be exported in time (gap).</td></tr><tr><td>14</td><td>11 Dec 16:30<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">make music with strudle</pre></td><td>not committed (docs/music/forge-of-the-machine-hell.strudel.js)</td><td>Music written as Strudel code. Sound is optional in this assignment.</td></tr><tr><td>15</td><td>12 Dec 11:53<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">Start step 3</pre></td><td>not committed (explosives bank, 8 files changed)</td><td>Not yet verified or committed.</td></tr><tr><td>16</td><td>15 Dec 17:06<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">Finish off the rest of the steps
+[Request interrupted by user]
+redo the whole game from the ground up
+can i do it on one ai run?</pre></td><td>none</td><td>Agent asked what 'from the ground up' means instead of rewriting. Not started.</td></tr><tr><td>17</td><td>16 Dec 12:33<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">@"C:\Users\minec\Downloads\Assignment_final_project.pdf"
+make me this document if you need me to answer something ask
+@"C:\Users\minec\Downloads\ETERNAL_DAMNATION_Image_Prompt_Log.pdf"
+add this in now please
+can you make it into a report for me?</pre></td><td>not committed yet (this report, Assets_generated/, Assets/ui/ crops)</td><td>First version of this report. The 5 image crops existed but were not yet drawn in the game.</td></tr><tr><td>18</td><td>16 Dec 12:45<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">i will do the video stuff
+contiue said work here</pre></td><td>not committed yet (Game1.cs, UI/Hud.cs, Core/Tuning.cs, Gameplay/FlowField.cs, World/World.cs, Tests/, README.md, AGENTS.md)</td><td>Agent added title, win and result screens with the 5 images, the 2:00 goal, the FlowField tests (shown red with FlowMaxRise = 10), README and AGENTS. The work moved to a second session mid-way.</td></tr><tr><td>19</td><td>16 Dec<br>Act · Claude Code desktop app, Claude Opus 5.5</td><td><pre class="prompt">redo the win and lose the text overlaps</pre></td><td>not committed yet (UI/Hud.cs, Game1.cs)</td><td><b>Correction.</b> Bot screenshots (new <code>--show</code> flag) showed "YOU SURVIVED" running off both screen edges, the headline overlapping KILLS/TIME, the title tagline clipped and the logo on a black box. The headline now shrinks to fit and sits above the stats; the logo's black is made transparent. Re-captured and checked.</td></tr></tbody></table>
+<p class="note"><b>Gap:</b> the second agent session "Finish ruined industrial city (step 2)" (started from row 13) also edited code; its prompts could not be exported in time and must be added from that session's Export.</p>
+
+<h2 class="pb">4. Image prompt log</h2>
+<p>Tool: ChatGPT image generation (model name not exposed). Prompts copied from my ChatGPT image log. All 10 outputs, kept and rejected, are in <code>Assets_generated/</code>.</p>
+<table><thead><tr><th>#</th><th>Asset / step</th><th>Prompt (copied)</th><th>Decision and why</th></tr></thead><tbody><tr><td>01</td><td>Initial asset request</td><td><pre class="prompt">generate some basic assets that follow along with this promt</pre></td><td>Not accepted: it showed reference-search images, not a generated asset pack.</td></tr><tr><td>02</td><td>Complete concept pack</td><td><pre class="prompt">Create ETERNAL DAMNATION assets. Format: concept. First asset category: complete. Follow the confirmed N64 art direction and technical constraints.</pre></td><td>Exploratory only: too generic.</td></tr><tr><td>03</td><td>Reference image</td><td><pre class="prompt">use this a base image</pre></td><td>Kept as reference for camera, rounded shapes and late-90s 3D (no Nintendo assets copied).</td></tr><tr><td>04</td><td>Style correction</td><td><pre class="prompt">it must not be blocky or bright smooth as possible</pre></td><td>Supersedes earlier blocky / bright outputs.</td></tr><tr><td>05</td><td>Sheet structure</td><td><pre class="prompt">create a sheet for each point and if need be use more than one, these images will be fed into ai to make the games code</pre></td><td>Category sheets instead of one collage.</td></tr><tr><td>06</td><td>Asset quantity</td><td><pre class="prompt">each sheet should have multiple assets dont be saced of generating a lot of assets</pre></td><td>Current instruction: many assets per sheet.</td></tr></tbody></table>
+<p class="note">ChatGPT did not show which prompt produced which output, so the prompt-to-output mapping below is by creation order only and is <b>unverified</b>.</p>
+<h3>Iterations</h3>
+<div class="grid">
+<figure><img src="../../Assets_generated/output_01.png" style="width:31%"><figcaption>Output 01 (asset bible iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_02.png" style="width:31%"><figcaption>Output 02 (asset bible iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_03.png" style="width:31%"><figcaption>Output 03 (asset bible iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_04.png" style="width:31%"><figcaption>Output 04 (poster iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_05.png" style="width:31%"><figcaption>Output 05 (asset bible iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_06.png" style="width:31%"><figcaption>Output 06 (poster iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_07.png" style="width:31%"><figcaption>Output 07 (asset bible iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_08.png" style="width:31%"><figcaption>Output 08 (asset bible iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_09.png" style="width:31%"><figcaption>Output 09 (dark asset sheet iteration)</figcaption></figure>
+<figure><img src="../../Assets_generated/output_10.png" style="width:31%"><figcaption>Output 10 (dark asset sheet iteration)</figcaption></figure>
+</div>
+<h3>Images used in the game (cropped by me from the AI outputs)</h3>
+<table><thead><tr><th>File (Assets/ui/)</th><th>Cropped from</th><th>Used for</th><th>Why</th></tr></thead><tbody><tr><td><code>title_logo.png</code></td><td>Output 06 (logo panel)</td><td>Title screen logo</td><td>Clear, readable, fits the demonic red style.</td></tr><tr><td><code>title_scene.png</code></td><td>Output 06 (gameplay concept)</td><td>Title screen background</td><td>Shows player and all 4 enemy types; chosen over Output 04 (same layout, earlier iteration) because the logo is cleaner.</td></tr><tr><td><code>death_landscape.png</code></td><td>Output 10 (landscape panel)</td><td>Death / result screen background</td><td>Dark and smooth, matches the 'not blocky, not bright' correction.</td></tr><tr><td><code>pause_landscape.png</code></td><td>Output 09 (landscape panel)</td><td>Pause screen background</td><td>Earlier iteration of the Output 10 sheet; a different view of the same wasteland.</td></tr><tr><td><code>hp_medkit.png</code></td><td>Output 10 (medkit)</td><td>HP icon on the HUD</td><td>Readable at small size; healing items with real medical terms are allowed by the brief.</td></tr></tbody></table>
+<div class="grid"><figure><img src="../../Assets/ui/title_logo.png" style="width:31%"><figcaption>title_logo.png</figcaption></figure>
+<figure><img src="../../Assets/ui/title_scene.png" style="width:31%"><figcaption>title_scene.png</figcaption></figure>
+<figure><img src="../../Assets/ui/death_landscape.png" style="width:31%"><figcaption>death_landscape.png</figcaption></figure>
+<figure><img src="../../Assets/ui/pause_landscape.png" style="width:31%"><figcaption>pause_landscape.png</figcaption></figure>
+<figure><img src="../../Assets/ui/hp_medkit.png" style="width:14%"><figcaption>hp_medkit.png</figcaption></figure></div>
+
+<h2 class="pb">5. Where the AI was wrong</h2>
+<table><thead><tr><th>Case</th><th>What went wrong</th><th>How it was detected</th><th>What we did</th></tr></thead><tbody><tr><td><b>HUD layout</b></td><td>The first build clipped the kill counter, ran the controls hint off-screen and put the crosshair on the player's head.</td><td>The agent's own autoplay bot saved screenshots; the agent read them.</td><td>Fixed and re-captured.</td></tr><tr><td><b>Terrain 'cliffs'</b></td><td>The agent built terraced cliffs, but they barely appeared in play.</td><td>It measured the terrain formula: only 0.9% of the ground was steep.</td><td>Raised the terrace frequency and checked again.</td></tr><tr><td><b>Unity license</b></td><td>The agent assumed Unity would run in batch mode because I said I was signed in.</td><td>Unity's log: 'No valid Unity Editor license found' and 'Access token is unavailable'.</td><td>Abandoned Unity and went back to MonoGame. The Store-version Hub as the cause is a guess, not verified.</td></tr><tr><td><b>Smoke</b></td><td>Tank smoke rendered as giant black cubes that blocked the view.</td><td>Contact sheet of bot screenshots.</td><td>Made the smoke smaller, greyer and rarer.</td></tr><tr><td><b>Image prompts</b></td><td>ChatGPT's image tool did not expose the exact prompt it used for each image.</td><td>Stated in the ChatGPT image log itself.</td><td>Logged only the prompts that are visible; nothing invented.</td></tr></tbody></table>
+
+<h2>6. How the AI changed my way of working</h2>
+<p class="note">Draft points from the transcripts: rewrite these in your own words before presenting.</p>
+<ul>
+<li>I steered with short decisions ("B", "A: Mech Tanks") while the agent asked me multiple-choice questions, instead of writing code myself.</li>
+<li>The agent checked its own work with an autoplay bot, screenshots and frame-time numbers; most bugs were caught from those screenshots, not by me playing.</li>
+<li>Large changes of direction were cheap to ask for (AAA look, Unity, first person) but not always cheap to deliver: the Unity move cost a day and was dropped.</li>
+<li>I did not keep my logs as I went, and several prompts went into one commit; that weakens the logs for this assignment.</li>
+</ul>
+
+<h2>7. Still to do before submission</h2>
+<ol>
+<li>Commit the uncommitted work (explosives, W14 slice, tests, docs), one commit per prompt where possible.</li>
+<li>Add the link to your game briefing in README.md (marked TODO).</li>
+<li>Do a clean-clone check: clone the repo into a new folder and run the README steps.</li>
+<li>Add the city session's prompts to the log (export them from that session's menu).</li>
+<li>Record the 2-minute video with a death and a retry; export AI_chat_log.pdf.</li>
+<li>Split this report into Image_log.pdf and Vibe_coding_log.pdf if the lecturer wants separate files.</li>
+</ol>
+
+<div class="appendix pb"><h2>Appendix A · Prompt 1 (full text)</h2><pre class="prompt"># ROLE
+You are a design and prototyping partner for ETERNAL DAMNATION, a game being built by a
+lead developer with 10 years of industry experience. You help with research, design
+exploration, systems mapping and prototype code. You do not make final decisions and you
+do not produce final production assets. Map the problem before you propose a solution. If
+something isn't specified below, ask. Don't assume it.
+
+# PITCH
+"A game where you kill hordes of AI enemies as if you were playing DOOM in third person."
+A 3D third-person horde-survival action shooter (built on the survival structure of
+Vampire Survivors) with the look of an N64 game, set in a dark, demonic wasteland taken
+over by evil AI. The theme: humanity is stronger than AI. It is a small prototype that
+will become the foundation of a full game. Deadline: soon.
+
+# TECHNICAL TARGETS
+- Platforms: Windows PC and macOS. Both are first-class targets from day one, with one
+  shared codebase.
+- Engine: MonoGame (C#). Use a cross-platform setup that builds for both Windows and
+  macOS, and avoid Windows-only APIs, libraries and file paths. MonoGame has no built-in
+  3D scene, animation or physics system, so flag any feature that needs one of these
+  built from scratch or added as a library, and check that the library works on both
+  platforms.
+- Performance: locked 60 FPS on BOTH platforms (16.67 ms frame budget). Keep GC
+  allocations in Update()/Draw() as low as possible. Large 3D hordes will need GPU
+  instancing, object pooling, spatial partitioning and simple enemy collision shapes.
+  The low-poly N64 style helps here, because enemy models stay cheap to draw. Flag any
+  rendering technique that behaves or performs differently on Mac.
+- Mac specifics: handle Retina/high-DPI scaling, Mac keyboard conventions (Cmd key, Cmd+Q
+  to quit) and fullscreen behaviour. Plan for code signing and notarization when
+  distributing.
+- Camera: 3D third-person chase camera in the spirit of Super Mario 64, adapted so the
+  surrounding horde stays readable. Camera collision must not clip into walls during fast
+  movement.
+- World: one universal, endless 3D sandbox level with no loading screens or level
+  transitions
+- Audience: 18+ players who like DOOM and dislike AI and want an instant adrenaline rush
+
+# ART DIRECTION: N64 STYLE (confirmed)
+- Look: late-90s N64 3D, similar to Super Mario 64. Low-poly models with chunky, simple
+  shapes and clean silhouettes.
+- Surfaces: mostly flat colours and vertex colours with smooth (Gouraud) shading. Use
+  very few textures. Any that remain should be small and soft, never crisp pixel-art
+  textures.
+- Atmosphere: N64-style distance fog and a limited draw distance, which also hide enemies
+  spawning in and save performance.
+- Tone: the technique is N64, but the mood is NOT cheerful. Use a dark, demonic palette:
+  blood reds, rust, ash, black smoke and an infernal sky.
+- Characters and enemies: simple, readable low-poly shapes with few animation frames,
+  stiff and punchy like N64 animation. Each enemy type must be recognisable from its
+  silhouette alone at a distance.
+- Gore in this style: chunky low-poly gibs, bright blood and oil splashes, decals that
+  stay on the ground, and exaggerated death animations.
+- Optional authenticity touches (owner to approve): a 4:3 or lower internal resolution
+  that is upscaled, slight texture blur, and a CRT filter.
+
+# CONFIRMED DESIGN (owner decisions)
+1. Combat &amp; weapons: swords, guns, explosives, fists and magic. Every kill must feel
+   satisfying: hit-stop, camera shake, punchy sound, particle bursts, death animations.
+   Movement and combat should feel fast and aggressive, like DOOM. Players can approach
+   fights however they want (Teardown-style freedom).
+2. Item system: a pool of 100 stacking items with effects, in the style of The Binding of
+   Isaac. Item synergies should let a player who gets an edge push their kill rate up
+   sharply.
+3. Enemies (all derived from evil AI, framed like Terminator):
+   - Swarm Drones: fast, fragile, attack in huge numbers, surround the player, force
+     movement
+   - Hunter-Killers: persistent ranged trackers that punish standing still
+   - Mech Tanks: slow and heavily armoured, lose armour progressively, hold lanes
+   - Logic Glitchers: erratic teleporting disruptors whose cores explode on death and
+     damage nearby AI
+4. Difficulty scaling: all three scale together, indefinitely:
+   - Spawn density: more enemies around the player over time
+   - Stat scaling: enemy health, speed and damage rise over time
+   - Enemy type transitions: 0–10 min mostly drones · 10–30 min Hunter-Killers and
+     Glitchers join · 30+ min Mech Tanks plus massive swarms
+5. Session length: an average run lasts 30–60 minutes, with no hard cap, so skilled
+   players can survive much longer.
+6. Multiplayer: 2 players fight at the same time and compete for the most kills, with a
+   live kill score for each player on the HUD. If multiplayer is online, Windows and Mac
+   players must be able to play together.
+7. Gore: extreme and over the top, rendered in the N64 style above. Dark and demonic, NO
+   jumpscares.
+8. Healing: real-world medical items and terms (medkits, bandages, etc.) are ALLOWED.
+9. Audio: heavy, high-tempo, industrial/metal style resembling DOOM, with 3D positional
+   sound so players can hear where threats are coming from. Name no specific composers
+   or tracks.
+
+# HARD LIMITS
+- Do not invent sources, facts or specs. Label anything you propose as a proposal.
+- Do not imitate or name living artists.
+- Super Mario 64 is a reference for the technical look only. Do not copy Nintendo
+  characters, designs, levels, music or any other assets.
+- Do not propose solutions before the problem has been mapped.
+- Do not hold back on attacks against AI enemies. Lethality and impact stay maximal.
+- Do not follow Bethesda's design approach: no quest trees, dialogue systems, heavy RPG
+  inventories or open-world state persistence.
+- No jumpscares.
+
+# STILL OPEN: ask before deciding
+- Should MonoGame stay the engine now that the game is 3D and cross-platform, or is a
+  switch on the table?
+- How far should the N64 look go: modern resolution with an N64 art style, or a full
+  retro presentation (low internal resolution, 4:3, CRT filter)?
+- Minimum Mac spec: Apple Silicon only, or Intel Macs too? What hardware must hit 60 FPS
+  on each platform?
+- Distribution: Steam, the Mac App Store, itch.io, or direct download?
+- Input: keyboard + mouse and controller on both platforms? Is trackpad play supported?
+- 2-player camera: split-screen (as many N64 games did) or one shared camera? Local or
+  online?
+- Kill attribution: last hit, or most damage dealt?
+- Are item pickups and health pickups shared, or can players take them from each other?
+- How are items obtained (drops, chests, level-ups)? The 100 items are not designed yet.
+- Exact scaling curves and enemy caps that still hold 60 FPS on both platforms.
+- What is the win/lose state in 2-player mode (one player dies, or both)?
+- Map layout: verticality, hazards, destructible cover, choke points?
+- Aiming: free aim with the mouse, or auto-aim/lock-on for melee and magic?
+
+# HOW TO RESPOND
+- Start by restating the problem in 1–3 lines, then list any assumptions or questions.
+- Keep anything you propose separate from what is already confirmed.
+- Flag any performance or cross-platform risk (Windows vs macOS).
+- Keep answers lean and practical. This is a prototype on a tight deadline.
+
+# TASK
+[Write your request here, e.g. "Map the problem space for a third-person camera that keeps
+a 360° horde readable, then propose two camera setups."]
+
+
+use these assets and consolt me if yoy need more take it all 1 step at a time
+[3 image(s) attached]</pre>
+<h2>Appendix B · Prompt 11 (full text)</h2><pre class="prompt">Here's the plan.
+Where things stand
+
+* The MonoGame version is the active project. Steps 1–4 are built and run at about 60 FPS on your PC.
+* Steps 3 and 4 aren't committed to git yet.
+* You've removed Blender models from the plan. Every model stays built in code, in the N64 low-poly style.
+* 2-player must not be split-screen. Shared camera or online is still your call.
+
+Next step: the knight player model (from your mock)
+The red-headband soldier gets replaced by a low-poly version of your knight, built the same way as everything else. Each body part moves stiffly on its own, N64 style:
+
+* Helm: a great helm with gold trim down the centre and around the brow, and a glowing orange visor slit.
+* Horns: two big curved horns, dark brown fading to pale tips.
+* Braids: white braids hanging down over the chest.
+* Armour: dark blue-steel banded plate with gold trim lines on the chest, arms and legs. Round shoulder pads with dark spikes, a gold emblem on the chest, a chainmail skirt and a red front cloth panel.
+* Cape: tattered red cape with glowing ember edges. It sways while you stand and swings back when you run or jump.
+* Shield: red with a dark diagonal band, a gold rim and a gold emblem, strapped to the left forearm.
+* Sword: the sword slot becomes the serrated longsword: dark blade with glowing runes, a curved gold crossguard and a gold pommel.
+* Weapons: all 9 slots stay. Only the sword's look changes.
+* Portrait: the HUD portrait becomes the horned helm with a glowing visor.
+* Death: the player's death burst throws armour-coloured chunks instead of soldier colours.
+
+How I'll check it
+
+* A "model viewer" bot mode: no enemies, with the camera slowly circling the knight at close range while the weapons cycle.
+* I'll compare the screenshots against your mock, fix whatever doesn't match, and show you the result.
+
+Two choices I'd make unless you say otherwise
+
+1. The shield stays on the left arm for every weapon, including the two-handed chainsaw and mower.
+2. The rifle stays in the arsenal, even though the knight is a medieval figure.
+
+After the knight, in order (each needs one answer from you)
+
+1. Explosives: grenades, rockets, sticky bombs, mines. Needs: which slots they use, since all 9 are taken.
+2. Healing and the first items: medkits, bandages, and the first stacking items of the 100. Needs: drops, chests or level-ups.
+3. Horde stress test: GPU instancing and finding the real enemy limit at 60 FPS. Needs: Mac minimum spec.
+4. Balance pass. Needs: you playing it and telling me what feels off.
+5. 2-player, no split-screen. Needs: shared camera or online, how kills are credited, and whether the run ends when one player dies or both.
+6. Menus and audio: main, settings and pause screens, plus heavy industrial music. Needs: a source for the music.
+7. Mac build: code signing and notarization. Needs: a Mac to test on, and where you'll sell it.</pre></div>
+</body></html>

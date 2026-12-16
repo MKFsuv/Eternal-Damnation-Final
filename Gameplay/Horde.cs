@@ -240,6 +240,23 @@ public sealed class Horde
         return hits;
     }
 
+    public bool IsAliveAt(EnemyKind k, int i) => IsAlive(k, i);
+
+    /// <summary>First enemy whose body is within r of p (sticky bombs attach to it).</summary>
+    public bool FindWithin(Vector3 p, float r, out EnemyKind kind, out int idx)
+    {
+        for (int kk = 0; kk < 4; kk++)
+        {
+            var k = (EnemyKind)kk;
+            int max = MaxOf(k);
+            float rr = r + HitR(k);
+            for (int i = 0; i < max; i++)
+                if (IsAlive(k, i) && Vector3.DistanceSquared(Center(k, i), p) < rr * rr) { kind = k; idx = i; return true; }
+        }
+        kind = EnemyKind.Drone; idx = -1;
+        return false;
+    }
+
     public bool AnyWithin(Vector3 p, float r)
     {
         for (int kk = 0; kk < 4; kk++)
